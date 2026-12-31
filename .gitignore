@@ -1,0 +1,53 @@
+# 构建产物
+*.rbxl
+*.rbxlx
+*.rbxlx.lock
+*.rbxm
+*.rbxmx
+*.blend
+*.blend1
+
+# 日志与报告
+*.log
+
+# 媒体与导出物
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.mp4
+*.webm
+*.mov
+*.wav
+*.mp3
+*.ogg
+*.zip
+*.csv
+*.html
+*.blend
+
+# 运行缓存
+*.pyc
+__pycache__/
+node_modules/
+*.lock
+
+# 工作目录与逐版本中间产物
+work/
+.*-tools/
+.*-drake/
+.frost-study/
+Audio-*/
+Models-*/
+FirePea-Audition/
+Frost-design/
+V*-review/
+V*-matchups/
+V109-strength/
+v130-frames/
+.workbuddy/
+
+# docs 下的文档插图保留入库
+!docs/**
+15
