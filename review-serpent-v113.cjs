@@ -1,0 +1,84 @@
+// Render the actual transforms and cue times logged by studio-serpent-v113.spec.luau.
+// Replay the 16:9 gameplay camera. Lighting, labels and turf are review aids.
+const fs=require('node:fs'),assert=require('node:assert/strict')
+const {spawn,execFileSync}=require('node:child_process'),{once}=require('node:events')
+module.exports=async function({templates,readPart,frame,save,W,H}){
+  const frames=[],cues=[],stats=[],panels=[],index=new Map()
+  const log=fs.readFileSync('studio-serpent-visual.v113.log','utf8').split(/\r?\n/)
+  for(const line of log){
+    if(line.startsWith("SERPENTPASS 1 "))break
+    if(line.startsWith('CAST113 ')){
+      const [,k,,,l,heals,heat,hp,target,on,cx,cy,cz,dist]=line.split(' ')
+      const cam=[+cx,+cy,+cz,+dist,0,.726,.69]
+      assert.ok(cam.every(Number.isFinite)&&cam[3]>0,'camera '+k)
+      stats[+k]={cam}
+      const label=k>=405?'焚天龙陨':l==5?'赤金追击  5/5':'炎龙逐珠  '+l+'/5'
+      const sub=k>=524?'本场已用':k>=481?'火坑余烬':k>=462?'焰浪扩散':k>=450?'龙首破地':k>=431?'俯冲锁定':k>=405?'盘旋蓄力':heals==3?'回复已用完':'回复 '+heals+'/3  ·  能量 '+heat+'%'
+      const key=['EmberSerpent',0,label,sub,on==='true'?'66efb9':'ff9948',l==5?'ffda61':'fff1c7',Math.ceil((450-k)/450*12)].join('|')
+      if(!index.has(key))index.set(key,index.size)
+      panels[+k]=index.get(key)
+    }
+    const cue=/^CUE113 (\d+) Cue_(\S+) (\S+) (\S+)$/.exec(line)
+    if(cue)cues.push([+cue[1],cue[2],+cue[3],+cue[4]])
+    const row=/^FIRE113 (\d+(?:\.5)?) (.+)$/.exec(line)
+    if(!row)continue
+    const list=frames[+row[1]]??=[]
+    for(const part of row[2].trim().split(';')){
+      let [kind,name,color,...values]=part.split(' ')
+      if(name==='LawnBlade'||name==='LeafBit'){kind='Turf';name='Leaf'}
+      if(name==='JuiceDrop'||name==='PulpLobe'){kind='Turf';name='Pear'}
+      const call=readPart(kind,name,color,values)
+      if(/(Flame|FireMote|SerpentPearl|SerpentCurrent)/.test(name))call[3]=1.18
+      list.push(call)
+    }
+  }
+  assert.equal(frames.length,529)
+  assert.ok(log.some(x=>x.startsWith('SerpentCheck PASS ')))
+  const dir='.v113-tools'
+  fs.mkdirSync(dir,{recursive:true})
+  fs.writeFileSync(dir+'/dragon.txt',[...index.keys()].join('\n'))
+  execFileSync('pwsh.exe',['-NoProfile','-File','render-drone-controls.ps1','-Atlas',dir+'/dragon'],{windowsHide:true,stdio:'inherit'})
+  const atlas=fs.readFileSync(dir+'/dragon.bgra')
+  function render(k){
+    const pixels=frame(templates,frames[k],stats[k].cam)
+    for(let v=0;v<80;v++)for(let u=0;u<266;u++){
+      const p=((v+H-95)*W+u+22)*3,b=((panels[k]*80+v)*266+u)*4,a=atlas[b+3]/255
+      if(a)for(let n=0;n<3;n++)pixels[p+n]=Math.round(a*atlas[b+2-n]+(1-a)*pixels[p+n])
+    }
+    return pixels
+  }
+  save('V113-Impact.png',render(449),W,H)
+  save('V113-Spread.png',render(464),W,H)
+  save('V113-Embers.png',render(486),W,H)
+  for(const k of [418,432,439,443,446,449,450,453,456,459,461,463,465,467,469,471,474,478,490,504,528]){
+    if(process.argv.includes('--preview'))save(dir+'/cast'+k+'.png',render(k),W,H)
+  }
+  if(process.argv.includes('--preview'))return
+  const ff='./.v76-tools/node_modules/@ffmpeg-installer/win32-x64/ffmpeg.exe'
+  const slow=process.argv.includes('--slow')
+  const start=slow?405:0,step=slow ? .5 : 1,end=slow?510:frames.length
+  const target=slow?'V113-Dragonfall-Slow.mp4':'V113-Serpent.mp4'
+  const args=['-v','error','-y','-f','rawvideo','-pixel_format','rgb24','-s',W+'x'+H,'-framerate','30','-i','pipe:0']
+  const filters=[],channels=[]
+  for(const [k,name,rate,gain] of cues){
+    if(slow&&(k<start||k>=end))continue
+    const n=channels.length+1,bank=name.endsWith('Torch')?78:name==='crack'?45:41
+    args.push('-i','Audio-V'+bank+'/'+name+'.wav')
+    filters.push('['+n+':a]aformat=channel_layouts=mono,aresample=44100,asetrate='+Math.round(44100*rate*(slow ? .76 : 1))+
+      ',aresample=44100,volume='+gain+',adelay='+Math.round(1000*(k-start)/(30*step))+',apad,atrim=duration=18[s'+n+']')
+    channels.push('[s'+n+']')
+  }
+  assert(channels.length>=(slow?4:10))
+  filters.push(channels.join('')+'amix=inputs='+channels.length+',volume='+(channels.length*.89)+',alimiter=limit=0.85:level=0[a]')
+  args.push('-filter_complex',filters.join(';'),'-map','0:v','-map','[a]','-c:a','aac','-shortest',
+    '-c:v','libx264','-threads','3','-crf','15','-pix_fmt','yuv420p','-movflags','+faststart',target)
+  const job=spawn(ff,args,{stdio:['pipe','inherit','inherit'],windowsHide:true})
+  const done=once(job,'exit')
+  for(let k=start;k<end;k+=step){
+    assert(frames[k]&&stats[k],'missing frame '+k)
+    if(!job.stdin.write(Buffer.from(render(k))))await once(job.stdin,'drain')
+  }
+  job.stdin.end()
+  assert.equal((await done)[0],0)
+  console.log("PASS encoded",target,(end-start)/step,"frames,",channels.length,"audio cues")
+}

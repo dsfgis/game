@@ -1,0 +1,113 @@
+# Run from PowerShell 7. The saved V41 fingerprints must never be regenerated from V93.
+param(
+    [string]$Lua='fengari.cmd',
+    [string]$StudioExe,
+    [ValidateSet('turf','art','surface','visual','match','nut','elements','audio','compare','dual','show','showcase','faces','melon','dunk','melondual','steer','quickplay','ranged','feel','league','cast','season','fallback','coconut','dragon','drake','dragonmatch','pace','polish','shards')]
+    [string[]]$Studio=@(),
+    [switch]$StudioOnly, [switch]$BaselineOnly, [switch]$RecordSway
+)
+$ErrorActionPreference='Stop'
+function Get-DuelTestPlace([string]$Suite){
+    $name=if($Suite -eq 'showcase'){'PlantDuel-V93-Showcase.rbxlx'}
+        elseif($Suite -in 'turf','quickplay','ranged','feel','league','cast','fallback','coconut','dragon','drake','dunk'){'PlantDuel-V93-Practice.rbxlx'}
+        else {'PlantDuel-Highlands-V93.rbxlx'}
+    return (Resolve-Path $name).Path
+}
+Push-Location $PSScriptRoot
+try {
+    $places=@()
+    if($StudioOnly -and !$BaselineOnly){ $places=@($Studio | ForEach-Object {Get-DuelTestPlace $_} | Sort-Object -Unique) }
+    ./coconut-v93.spec.ps1 -BaselineOnly:$BaselineOnly -Places $places
+    if ($BaselineOnly) {return}
+    if (!$StudioOnly) {
+        node models-v88.cjs --v93 | Tee-Object -FilePath models.v93.log
+        if ($LASTEXITCODE) {throw 'Model geometry or picker changed unexpectedly'}
+        node portraits-v91.cjs | Tee-Object -FilePath portraits.v93.log
+        if ($LASTEXITCODE) {throw 'Court eye fallback failed'}
+        ./wasd.spec.ps1 -Lua $Lua | Tee-Object -FilePath wasd.v93.log
+        foreach ($suite in 'combat','court-view','audio','courts','model','shape','spray','melon','steer','feel','garden','roster','coconut','dragon','pace','shards','replay-v66') {
+            $log="$suite.v93.log"
+            $lines=& $Lua "$suite.spec.lua" 2>&1
+            $lines | Set-Content -LiteralPath $log -Encoding utf8
+            if ($LASTEXITCODE -ne 0 -or !$lines -or $lines -match 'stack traceback|assertion failed|\.lua[u]?:\d+:') {
+                throw "Failed $suite, inspect $log"
+            }
+            if ($suite -eq 'replay-v66') {
+                # Same 16 inputs, compared with V80 played without active turns or turn stock.
+                $baseline=Get-Content replay-v81.expected.txt
+                if($lines.Count -ne 16 -or $baseline.Count -ne 16){throw 'Missing matchup'}
+                foreach($index in 0..15){
+                    if($lines[$index] -cne $baseline[$index]){throw "Matchup changed at $index"}
+                }
+                $repeat=& $Lua replay-v66.spec.lua
+                if($LASTEXITCODE -ne 0 -or (Compare-Object $lines $repeat -SyncWindow 0)){throw 'Unstable V93 replay'}
+            } elseif (!($lines -match '^PASS')) {throw "Missing success marker in $log"}
+            Write-Output "PASS $suite ($log)"
+        }
+    }
+    if ($StudioOnly -and !$Studio.Count) {throw 'Specify -Studio with the suite names'}
+    if ($Studio.Count -and !$StudioExe) {
+        $StudioExe=(Get-ChildItem "$env:LOCALAPPDATA\Roblox\Versions\version-*\RobloxStudioBeta.exe" -File |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+    }
+    $markers=@{shards='ShardCheck PASS';polish='PolishCheck PASS';pace='PaceCheck PASS';dragonmatch='DragonMatchCheck PASS';drake='DrakeCheck PASS';dragon='DragonCheck PASS';coconut='CoconutCheck PASS';fallback='FallbackCheck PASS';season='SEASON RESULT PASS';cast='CastCheck PASS';league='LeagueCheck PASS';feel='FeelCheck PASS';quickplay='QuickCheck PASS';ranged='RangedCheck PASS';steer='STEER RESULT PASS';melondual='MELONDUAL RESULT PASS';melon='MelonCheck PASS';dunk='DunkCheck PASS';faces='FaceCheck PASS';showcase='ScreeningCheck PASS';show='GardenShowCheck PASS';art='CourtArtCheck PASS';surface='CourtSurfaceCheck PASS';visual='CourtVisualCheck PASS';match='CourtPracticeCheck PASS';nut='CourtNutCheck PASS'
+        elements='CourtElementCheck PASS';audio='CourtAudioCheck PASS';dual='DUAL RESULT PASS';compare='COMPARESERVER PASS'}
+    $markers.turf='TurfCheck PASS'
+    foreach ($suite in $Studio) {
+        $place=Get-DuelTestPlace $suite
+        if (Test-Path -LiteralPath "$place.lock") {throw 'Close the V93 test place before starting another Studio run'}
+        $source=(Resolve-Path "studio-$suite.spec.luau").Path
+        $log=Join-Path $PSScriptRoot "studio-$suite.v93.log"
+        if ($suite -eq 'polish') {
+            # Keep the optional motion capture out of the ordinary regression log and the place.
+            $folder=New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot '.v93-tools')
+            $hook='game:GetService("StarterPlayer").StarterPlayerScripts.DuelClient:SetAttribute("V91Portrait",true)'
+            if ($RecordSway) { $hook+="`n"+$hook.Replace("V91Portrait","V89RecordSway") }
+            $spec=[IO.File]::ReadAllText($source)
+            $source=Join-Path $folder.FullName 'capture.luau'
+            [IO.File]::WriteAllText($source,$hook+"`n"+$spec)
+            if ($RecordSway) { $log=Join-Path $PSScriptRoot 'studio-sway.v93.log' }
+        }
+        $started=Get-Date
+        $arguments=@('--task','RunScript','--localPlaceFile',('"{0}"' -f $place),
+            '--runScriptFile',('"{0}"' -f $source),'--outputFile',('"{0}"' -f $log),'--quitAfterExecution')
+        $job=Start-Process -FilePath $StudioExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+        if (!$job.WaitForExit(175000)) {throw "Studio $suite timeout"}
+        if ($job.ExitCode -ne 0 -or !(Test-Path -LiteralPath $log) -or (Get-Item $log).LastWriteTime -lt $started) {
+            throw "Studio did not return a fresh $suite log"
+        }
+        $lines=Get-Content -LiteralPath $log -Encoding utf8
+        if ($suite -eq 'polish' -and (@($lines -match '^RANGE88 ').Count -ne 6 -or @($lines -match '^SWAY89 ').Count -ne 18 -or @($lines -match '^CONTACT90 ').Count -ne 5)) {
+            throw "Missing V93 motion samples in $log"
+        }
+        if ($suite -eq 'polish' -and $RecordSway -and @($lines -match '^TAKE89 ').Count -ne 540) {
+            throw "Incomplete motion capture in $log"
+        }
+        if ($suite -eq 'polish' -and @($lines -match '^LOOK91 ').Count -ne 42) {
+            throw "Incomplete V93 portraits in $log"
+        }
+        # studio-match deliberately exhausts the image budget in its temporary client.
+        # Accept that one warning only when the full fallback field is visible.
+        if ($suite -eq 'match') {
+            $budget='^PlantDuel: using the tiled lawn [^\r\n]*\.MeadowCover:\d+: image budget\s*$'
+            # Every local client must run the fallback check and finish the
+            # battle. An earlier client's PASS cannot certify a later one.
+            $runs=@($lines -match $budget).Count
+            if (!$runs) {throw "No simulated image limit in $log"}
+            foreach ($proof in '^FALLBACKCHECK PASS 540 380\s*$','^PRACTICEBURST PASS','^PRACTICEWALL PASS','^PRACTICEEND PASS','^CourtPracticeCheck PASS','^MATCHSERVER PASS') {
+                if (@($lines -match $proof).Count -ne $runs){throw "Missing $proof for one of $runs clients in $log"}
+            }
+            $lines=$lines -notmatch $budget
+        }
+        if (!($lines -match "^$($markers[$suite])") -or !($lines -match '^DONE') -or
+            $lines -match '^Stack Begin|^RunService:|^PlantDuel: (no wear mesh|court mesh unavailable|using local plant parts|using the tiled lawn)|^.*(Check|SERVER) (CLIENT ERROR|ERROR|TIMEOUT)') {
+            throw "Studio $suite failed, inspect $log"
+        }
+        if ($suite -eq 'polish' -and $RecordSway) {
+            $lines -notmatch '^(PART89|TAKE89) ' | Set-Content -Encoding utf8 -LiteralPath (Join-Path $PSScriptRoot 'studio-polish.v93.log')
+        }
+        $lines -match "^$($markers[$suite])"
+    }
+} finally {
+    Pop-Location
+}

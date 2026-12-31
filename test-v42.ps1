@@ -1,0 +1,58 @@
+# Run from PowerShell 7. The saved V41 fingerprints must never be regenerated from V42.
+param(
+    [string]$Lua='fengari.cmd',
+    [string]$StudioExe,
+    [ValidateSet('visual','match','nut','elements','audio','compare','dual')]
+    [string[]]$Studio=@(),
+    [switch]$StudioOnly
+)
+$ErrorActionPreference='Stop'
+Push-Location $PSScriptRoot
+try {
+    $place=(Resolve-Path 'PlantDuel-Highlands-V42.rbxlx').Path
+    if (!$StudioOnly) {
+        ./highlands.spec.ps1 | Tee-Object -FilePath highlands.v42.log
+        foreach ($suite in 'combat','court-view','audio','courts','model','shape','replay') {
+            $log="$suite.v42.log"
+            $lines=& $Lua "$suite.spec.lua" 2>&1
+            $lines | Set-Content -LiteralPath $log -Encoding utf8
+            if ($LASTEXITCODE -ne 0 -or !$lines -or $lines -match 'stack traceback|assertion failed|\.lua[u]?:\d+:') {
+                throw "Failed $suite, inspect $log"
+            }
+            if ($suite -eq 'replay') {
+                if ($lines.Count -ne 9 -or (Compare-Object (Get-Content replay.v41.log) $lines -SyncWindow 0)) {
+                    throw 'V41 and V42 replay results differ'
+                }
+            } elseif (!($lines -match '^PASS')) {throw "Missing success marker in $log"}
+            Write-Output "PASS $suite ($log)"
+        }
+    }
+    if ($StudioOnly -and !$Studio.Count) {throw 'Specify -Studio with the suite names'}
+    if ($Studio.Count -and !$StudioExe) {
+        $StudioExe=(Get-ChildItem "$env:LOCALAPPDATA\Roblox\Versions\version-*\RobloxStudioBeta.exe" -File |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+    }
+    $markers=@{visual='CourtVisualCheck PASS';match='CourtPracticeCheck PASS';nut='CourtNutCheck PASS'
+        elements='CourtElementCheck PASS';audio='CourtAudioCheck PASS';dual='DUAL RESULT PASS';compare='COMPARESERVER PASS'}
+    foreach ($suite in $Studio) {
+        if (Test-Path -LiteralPath "$place.lock") {throw 'Close the V42 test place before starting another Studio run'}
+        $source=(Resolve-Path "studio-$suite.spec.luau").Path
+        $log=Join-Path $PSScriptRoot "studio-$suite.v42.log"
+        $started=Get-Date
+        $arguments=@('--task','RunScript','--localPlaceFile',('"{0}"' -f $place),
+            '--runScriptFile',('"{0}"' -f $source),'--outputFile',('"{0}"' -f $log),'--quitAfterExecution')
+        $job=Start-Process -FilePath $StudioExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+        if (!$job.WaitForExit(135000)) {throw "Studio $suite timeout"}
+        if ($job.ExitCode -ne 0 -or !(Test-Path -LiteralPath $log) -or (Get-Item $log).LastWriteTime -lt $started) {
+            throw "Studio did not return a fresh $suite log"
+        }
+        $lines=Get-Content -LiteralPath $log -Encoding utf8
+        if (!($lines -match "^$($markers[$suite])") -or !($lines -match '^DONE') -or
+            $lines -match '^Stack Begin|^RunService:|^.*(Check|SERVER) (CLIENT ERROR|ERROR|TIMEOUT)') {
+            throw "Studio $suite failed, inspect $log"
+        }
+        $lines -match "^$($markers[$suite])"
+    }
+} finally {
+    Pop-Location
+}

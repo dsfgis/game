@@ -1,0 +1,83 @@
+// Run after the two Studio captures. The replay samples every other 60 Hz tick.
+const fs=require('node:fs')
+const assert=require('node:assert/strict')
+const path=require('node:path')
+for(const side of ['Dawn','Night']){
+    const file=path.join(__dirname,'studio-frost-ready-'+side+'.v180.log')
+    const log=fs.readFileSync(file,'utf8')
+    assert.match(log,/^FROST SERVER PASS/m)
+    assert.match(log,/^FROST 12 fragments continuous through volley/m)
+    const cues=[],ending={},parts=new Map(),paths=new Map()
+    for(const line of log.split(/\r?\n/)){
+        if(!line.startsWith('FROST')) continue
+        if(line.startsWith('FROSTCUE ')){
+            const [,tick,key,level,pitch,name]=line.split(' ')
+            if(+tick>0 && +tick<=510) cues.push({tick:+tick,name,key})
+        }else if(line.startsWith('FROSTEND ')){
+            const [,seconds,key,level,pitch,name]=line.split(' ')
+            assert.ok(+level>0 && +pitch>0)
+            ending[name]=+seconds
+        }else if(line.startsWith('FROSTSHOT ')){
+            const [,tick,id]=line.split(' ',3)
+            const name=id.split('_').pop()
+            if(!parts.has(name)) parts.set(name,[])
+            parts.get(name).push(+tick)
+            if(name==="CrossingSwan"){
+                const [x,y,z]=line.trim().split(/[,\s]+/).slice(6,9).map(Number)
+                if(!paths.has(+tick))paths.set(+tick,[])
+                paths.get(+tick).push([id.slice(0,4),x,y,z])
+            }
+        }
+    }
+    const tick=(name,start=390)=>cues.find(c=>c.name===name&&c.tick>=start)?.tick
+    const first=(name,start)=>parts.get(name).find(n=>n>=start)
+    const count=(name,t)=>parts.get(name).filter(n=>n===t).length
+    for(let t=60;t<=64;t+=2)assert.equal(count('SwanRosette',t),5,'partial small fan at '+t)
+    for(let t=398;t<=404;t+=2)assert.equal(count('SwanFlightFeather',t),10,'missing long feather at '+t)
+    for(const key of ['RimeCrescent','RimeBackwash'])assert.ok(!parts.has(key),'base skin '+key+' leaked')
+    assert.equal(tick('iceSnap2'),first('PiercedJet',390))
+    assert.equal(tick('ice2freeze')-tick('lanceAttack2'),18)
+    const split=tick('mirrorShatter1')
+    assert.equal(tick('mirrorBass1'),split)
+    assert.equal(first('MirrorShrapnel',390),split)
+    for(let t=split;t<=split+28;t+=2){
+        assert.equal(count('SilverSplinter',t),12,'disappearing splinter at '+t)
+        assert.equal(count('CrackedPane',t),6,'lost mirror pane at '+t)
+    }
+    const night=side==='Night'
+    const atCue=(name,start)=>cues.find(c=>c.name===name&&c.tick>=start)
+    const strike=atCue('sixthFrost2',320)
+    assert.equal(strike.tick-tick('ice2popFrost',338),18,'slipped cold delay')
+    assert.equal(strike.key,night?'drillBreach':'aceDiamond')
+    assert.equal(tick('iceInhale2',338),first('CompressionHeart',338))
+    assert.equal(strike.tick,first('CrownSwan',338))
+    assert.equal(strike.tick,first('HoarCrown',338))
+    assert.equal(cues.filter(c=>c.name==='sixthFrost2').length,1)
+    assert.equal(tick('iceAftershock2',335)-strike.tick,6)
+    const cut=atCue('exchangeCut1',440)
+    assert.equal(cut.key,night?'drillSnap':'aceDiamond')
+    assert.equal(cut.tick,first('SwapFlake',440))
+    assert.equal(tick('exchangeCrack1'),cut.tick)
+    assert.ok(Math.abs(tick('exchangeFoot1')-first('FootSpire',440))<=4)
+    let nearest=Infinity
+    for(let t=454;t<=476;t+=2){
+        assert.equal(count('CrossingSwan',t),2,'lost an exchange bird '+t)
+        assert.equal(count('SwapPane',t),6,'missing seam on '+t)
+        const [a,b]=paths.get(t)
+        assert.notEqual(a[0],b[0],'local pair palette')
+        const spacing=Math.hypot(a[1]-b[1],.669*(a[2]-b[2])-.743*(a[3]-b[3]))
+        nearest=Math.min(nearest,spacing)
+    }
+    assert.ok(nearest>.71,'overlapping heads '+nearest)
+    console.log('PASS',side,'compression at',first('CompressionHeart',338),'sixth',strike.tick,'12 x 2 swans and 6 panes, projected min',nearest.toFixed(2),'shards & cue',cut.tick,'touchdown',tick('exchangeFoot1'))
+    const impact=first('CodaFrost',1200)
+    const at=(impact-1200)/60
+    assert.equal(ending[night?'crack':'popFrost'],at)
+    assert.equal(Math.round((ending.mirrorShot2-ending.mirrorShot1)*1000),night?159:177)
+    const cue=night?ending.nightThud:ending.bloomOpen
+    const effect=night?'LakeFault':'PetalFall'
+    if (night) assert.equal(ending.nightFracture,cue)
+    const delta=(first(effect,impact)-1200)/60-cue
+    assert.ok(Math.abs(delta)<=1/30,'coda cue is more than one capture sample away from '+effect)
+    console.log('PASS',side,'5 + 10 impact feathers, pierce',tick('iceSnap2'),'shatter',split,'15 samples x 12 splinters and 6 panes, chill +300ms, impact',at.toFixed(3),'s,',effect,'nearest visual onset vs cue',Math.round(delta*1000),'ms')
+}

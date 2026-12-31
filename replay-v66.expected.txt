@@ -1,0 +1,16 @@
+Pea/Pea seed=42011 frames=903 events=140 result=2 hp=0.0/28.0 digest=1010239941
+Pea/Double seed=42012 frames=1050 events=155 result=1 hp=18.0/0.0 digest=623987300
+Pea/Nut seed=42013 frames=2912 events=207 result=2 hp=0.0/34.2 digest=2062728853
+Pea/Melon seed=42014 frames=921 events=121 result=2 hp=0.0/56.0 digest=410150867
+Double/Pea seed=42021 frames=1366 events=179 result=2 hp=0.0/22.0 digest=780431073
+Double/Double seed=42022 frames=938 events=134 result=1 hp=54.0/0.0 digest=2110564177
+Double/Nut seed=42023 frames=1968 events=156 result=2 hp=0.0/101.6 digest=1924442875
+Double/Melon seed=42024 frames=930 events=115 result=2 hp=0.0/46.5 digest=1699579066
+Nut/Pea seed=42031 frames=2621 events=182 result=1 hp=121.0/0.0 digest=1306558771
+Nut/Double seed=42032 frames=2238 events=162 result=1 hp=72.9/0.0 digest=1399662434
+Nut/Nut seed=42033 frames=5400 events=175 result=1 hp=159.8/128.7 digest=1004896537
+Nut/Melon seed=42034 frames=2031 events=150 result=2 hp=0.0/115.0 digest=1902200728
+Melon/Pea seed=42041 frames=924 events=132 result=1 hp=68.0/0.0 digest=1515798283
+Melon/Double seed=42042 frames=866 events=117 result=1 hp=113.0/0.0 digest=1394100376
+Melon/Nut seed=42043 frames=1666 events=121 result=1 hp=170.0/0.0 digest=1321482220
+Melon/Melon seed=42044 frames=1009 events=106 result=1 hp=9.0/0.0 digest=908352570

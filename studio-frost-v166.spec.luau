@@ -1,0 +1,351 @@
+-- Local, unsaved Studio exercise of both player and spectator presentation.
+local test=game:GetService("StudioTestService")
+local store=game.ReplicatedStorage
+local result=Instance.new("RemoteEvent",store)
+result.Name="FrostResult"
+local scripts=game.StarterPlayer.StarterPlayerScripts
+for _,o in ipairs(game:GetDescendants()) do
+    if o:IsA("LuaSourceContainer") and (o:IsDescendantOf(store) or o:IsDescendantOf(scripts) or o:IsDescendantOf(game.ServerScriptService)) then
+        local f,why=loadstring(o.Source)
+        assert(f,o.Name.." "..tostring(why))
+    end
+end
+print("FROST compiled")
+game.ServerScriptService.Duel.Source=[=[
+local test=game:GetService("StudioTestService")
+game.ReplicatedStorage.FrostResult.OnServerEvent:Once(function(_,msg) print("FROST SERVER",msg) test:EndTest(msg) end)
+task.delay(86,function() test:EndTest("TIMEOUT") end)
+]=]
+for _,m in ipairs({store.CourtView,store.PlantEffects}) do
+    m.Source=m.Source:gsub("os%.clock%(%)","(script:GetAttribute('TestNow') or os.clock())")
+end
+store.GardenFX.Source=store.GardenFX.Source:gsub("return G%s*$",[=[
+function G.frostWarm()
+    local count=0
+    for _,k in ipairs({"IceMirror","FrostShard","IceFloe","GlacierGlass","QuartzBlade","FrostWake","FrostWave","RimeArc"}) do
+        if templates[k] then count=count+1 end
+    end
+    return count
+end
+return G
+]=])
+store.CourtView.Source=store.CourtView.Source:gsub("return View%s*$",[=[
+function View.capture(t,watch,final)
+    local scene=watch and spectators[99] or active
+    if final then scene.show.at=workspace:GetServerTimeNow()-final end
+    draw(scene,t)
+    return scene
+end
+return View
+]=])
+scripts.DuelClient.Source=[=[
+local function run()
+    local storage=game.ReplicatedStorage
+    local C=require(storage.Combat)
+    local book=require(storage.PlantBook)
+    local view=require(storage.CourtView)
+    require(storage.PlantModels).prepareCourt()
+    local cast=require(storage.GardenCast)
+    local gui=require(storage.GardenUI)
+    local cues={}
+    require(storage.CourtAudio).play=function(scene,id,at,gain,pitch,key)
+        if scene.seat==1 and type(key)=="string" and (key:sub(1,3)=="ice" or key:sub(1,6)=="sixIce") then
+            print("FROSTCUE",math.floor(.5+(at-135)*60),id,gain,pitch,key)
+            cues[key]=true
+        end
+    end
+    local display=require(storage.DisplaySettings)
+    game:GetService("RunService"):UnbindFromRenderStep("GardenCourt")
+    assert(C.isPlayable("Frost") and table.find(book.order,"Frost"))
+    local panel=Instance.new("Frame")
+    local port,card=gui.portrait(panel,"Frost",true,1)
+    local deadline=os.clock()+40
+    repeat task.wait(.12) until cast.ready("Frost") or os.clock()>deadline
+    local loaded,sculpt=cast.ready("Frost")
+    assert(loaded,"bake timeout")
+    print("FROST sculpt",sculpt,card:GetAttribute("Sculpted"))
+    assert(sculpt,"Frost should load high detail geometry on the test machine")
+    for _,name in ipairs({"IcePod","IceBell","GlacierEyes","GlacierEyeR","IceLids","IceLidR","IceBreath","IceCheeks","IceClosed","IceSoft","IceRound","IceSeal","IceFull","IceBurst","IceTight","IcePurse","IcePrism1","IcePrism5","IcePrism8","FrostLeafRight","FrostLeafBackL","FrostLeafBackR","MintStem","FrostLeaves","FrostCalyx"}) do
+        assert(card:FindFirstChild(name) and card[name]:IsA("MeshPart"),name.." not baked")
+    end
+    local size=card.IcePod.Size
+    assert(math.abs(size.X-size.Z)<.068 and size.X/size.Y<1.04 and size.Y>2.28 and size.Y<2.39,"head proportion")
+    assert(card.IcePrism3.Transparency>0 and card.IcePrism3.Transparency<.09)
+    assert(not card.FrostCalyx.DoubleSided and not card.IceBell.DoubleSided and not card.IcePod.DoubleSided)
+    assert(card.FrostCalyx.Transparency==0 and card.MintStem.Transparency==0)
+    print("FROST fresh model",card.IceBell.Size,card.FrostLeaves.Size)
+    print("FROST diameter",size)
+    local function portrait(m,frame)
+        for _,part in ipairs(m:GetChildren()) do
+            if part:IsA("BasePart") and part.Transparency<1 then
+                print("FROSTPOSE",frame,part.Name,part.Size,m.PrimaryPart.CFrame:ToObjectSpace(part.CFrame),part.Transparency)
+            end
+        end
+    end
+    portrait(card,991)
+    local testRig=cast.model("Frost",true)
+    local testUnit={snapshot={},image=true,phase=0,sim=0}
+    for i=1,3 do
+        local bearing=(i-1)*math.pi/2
+        cast.pose(testRig,CFrame.Angles(0,bearing,0),0,testUnit,false)
+        local front,other=testRig.GlacierEyes,testRig.GlacierEyeR
+        assert(front.Transparency==0 and other.Transparency==0)
+        local left,right=testUnit.iceHead:PointToObjectSpace(front.Position),testUnit.iceHead:PointToObjectSpace(other.Position)
+        assert((front.Size-other.Size).Magnitude<.001,"unequal eye sizes")
+        assert(left.Z>.69 and right.Z<-.69 and (left-right*Vector3.new(1,1,-1)).Magnitude<.001,"eye drift")
+        assert(math.abs(left.Y-.54)<.09,"eye height")
+        print("FROST EYES",i,left,right,front.Size)
+        portrait(testRig,991+i*2)
+    end
+    testRig:Destroy()
+    print("FROST face seats pass")
+    local fx=require(storage.GardenFX)
+    local boot=os.clock()
+    fx.prepare("Frost")
+    repeat task.wait(.091) until fx.frostWarm()==8 or os.clock()-boot>24
+    print("FROST optics",fx.frostWarm(),os.clock()-boot)
+    assert(fx.frostWarm()==8,"Frost templates not warmed")
+    for mode=1,3 do
+        local watch=mode==3
+        display.sparse=mode==2
+        display.reduce=mode==2
+        local s=C.startDuel({"Frost",mode==2 and "Frost" or "Pea"},{0,math.pi})
+        s.field={id=99,x=0,y=0,z=0,scale=C.studsPerUnit}
+        s.phase,s.generation,s.seat=watch and "observe" or "fight",mode,not watch and mode or nil
+        s.looks={{tier=5,skin=1,effects=true},{tier=1,skin=1,effects=true}}
+        local a,b=table.unpack(s.balls)
+        a.x,a.y,b.x,b.y=51,80,174,80
+        a.vx,a.vy,b.vx,b.vy=0,0,0,0
+        a.nextShot,b.nextShot=.41,math.huge
+        local flags={}
+        local peak=0
+        local start
+        math.randomseed(995)
+        for frame=1,705 do
+            if s.time>=3.01 and s.time<3.61 then a.vx,a.vy=44,0
+            elseif s.time>=3.61 and s.time<4.41 then a.vx,a.vy=0,41
+            else a.vx,a.vy=0,0 end
+            if s.time>=7.45 and not a.swapped and a.echo and C.canSwap(a,s.time,b) then
+                local target=C.swapTarget(a,s.time)
+                local tx,ty=target.x,target.y
+                assert(C.swap(s,1) and a.x==tx and a.y==ty)
+                flags.tripleSwap=true
+            end
+            if C.canFrost(a) and s.time>=6.24 then assert(C.special(s,1,0)) end
+            if mode==2 and a.frostUsed and not b.frostUsed then b.frostReady=true assert(C.special(s,2,0)) end
+            if a.frostUsed and s.time>=11.4 then C.swap(s,1) end
+            a.aim=math.atan2(b.y-a.y,b.x-a.x)
+            C.step(s,1/60)
+            if frame%2==0 or frame==1 then
+                local clock=120+mode*15+s.time
+                storage.CourtView:SetAttribute("TestNow",clock)
+                storage.PlantEffects:SetAttribute("TestNow",clock)
+                if watch then view.observe(s) else view.display(s) end
+                local scene=view.capture(clock,watch)
+                local unit=scene.actors[1]
+                local pool=scene.seeds
+                assert(unit.frostPort and unit.frostPort.X==unit.frostPort.X)
+                for index,body in ipairs(scene.actors) do
+                    if body.model:FindFirstChild("IcePod") then
+                        assert(body.model.IcePod.LocalTransparencyModifier==0,"caster changed")
+                        assert(body.model.IcePrism8 and body.model.FrostLeafBackR and #body.iceCuts==8)
+                        local function checkImage(rig)
+                            if not rig then return end
+                            local owner=s.seat==index
+                            local function check(part,opacity)
+                                assert(math.abs(part.LocalTransparencyModifier-(owner and opacity or 0))<.001,
+                                    "ghost seat "..index.." "..part.Name.." "..part.LocalTransparencyModifier.." mode "..mode)
+                            end
+                            local model=rig.model
+                            check(model.IcePod,.58)
+                            check(model.IceBell,.58)
+                            check(model.IceClosed,.58)
+                            check(model.IceCheeks,.58)
+                            check(model.IcePrism8,.5)
+                            check(model.FrostLeafBackR,.58)
+                            check(model.GlacierEyes,.32)
+                            check(model.GlacierEyeR,.32)
+                            check(model.IceLidR,.32)
+                            assert((model.GlacierEyes.Transparency==0)~=(model.IceLids.Transparency==0))
+                            assert(model.IcePrism8.Transparency==body.model.IcePrism8.Transparency)
+                            flags[owner and "myGhost" or "opaque"]=true
+                        end
+                        checkImage(body.reflection)
+                        checkImage(body.echoRig)
+                    end
+                end
+                peak=math.max(peak,pool.n+pool.used)
+                assert(pool.n+pool.used<=pool.cap,"pool overflow")
+                for key,bin in pairs(pool.meshes) do
+                    for j=1,bin.n do
+                        local part=bin[j]
+                        assert(part.Size.X>0 and part.Position.Y==part.Position.Y,"bad optical surface")
+                        flags[part.Name]=true
+                        flags["mesh"..key]=true
+                    end
+                end
+                for k=1,pool.n do
+                    local p=pool[k]
+                    flags[p.Name]=true
+                    assert(p.Size.X>0 and p.Position.Y==p.Position.Y)
+                end
+                for j=1,pool.flowN or 0 do
+                    local strip=pool.streams[j][1]
+                    assert(strip.Enabled)
+                    flags[strip.Name]=true
+                end
+                if mode==3 then assert(not flags.SelfCrest and not flags.SwapArrow and not flags.SelfMarker and not flags.SwapLanding) end
+                if a.echo then
+                    local second=unit.echoRig
+                    assert(second and second.uid==a.echo.uid and second.uid~=unit.reflection.uid)
+                    assert(second.model:FindFirstChild("FrostCalyx") and second.model.FrostLeaves.Size==unit.model.FrostLeaves.Size)
+                    assert(second.fill.Size==unit.fill.Size and second.bar.Enabled==unit.bar.Enabled)
+                    if s.seat~=1 then assert(second.arrow.Transparency==unit.arrow.Transparency) end
+                    if mode==1 then
+                        local target=C.swapTarget(a,s.time)
+                        local marked=(target==a.echo and second or unit.reflection)
+                        local count=0
+                        for j=1,pool.n do
+                            local dot=pool[j]
+                            if dot.Name=="SwapArrow" then
+                                count=count+1
+                                assert((dot.Position-marked.now-Vector3.new(0,4.699,0)).Magnitude<1,"wrong swap arrow")
+                            end
+                        end
+                        assert(count==6,"missing farthest hint")
+                    end
+                    flags.triple=true
+                else assert(not unit.echoRig,"stale copy") end
+                if a.mirror then
+                    local m=unit.reflection
+                    assert(m and m.bar.Enabled==unit.bar.Enabled and m.fill.Size==unit.fill.Size)
+                    assert(m.model:FindFirstChild("FrostCalyx") and m.model.IceBell.Size.Y==unit.model.IceBell.Size.Y)
+                    if s.seat~=1 then assert(m.arrow.Transparency==unit.arrow.Transparency) end
+                    assert(unit.reflection and unit.reflection.model.Parent and unit.mirrorPoint)
+                    flags.mirror=true
+                    if a.mirror.free then flags.free=true end
+                end
+                if b.mirror then assert(scene.actors[2].reflection) end
+                if a.swapped and a.swapped>9 then flags.swapped=true end
+                local record=mode==1 and (frame<=108 or frame>=356 and frame<=510)
+                start=start or CFrame.new(unit.now)
+                local origin=frame<=166 and unit.model.PrimaryPart.CFrame or start
+                if record then
+                    print("FROSTROOT",frame,"Seat",origin:PointToObjectSpace(unit.now))
+                    local enemy=scene.actors[2]
+                    local heading,tilt,rise,slide=require(storage.ImpactFeedback).recoil(enemy,clock)
+                    local flash=enemy.frostFlash and math.max(0,1-(clock-enemy.frostFlash)/enemy.flashDuration) or 0
+                    if heading then
+                        assert(tilt==tilt and math.abs(slide)<.29 and math.abs(rise)<.33)
+                        flags[enemy.press.style]=true
+                    end
+                    print("FROSTPRESS",frame,heading or 0,tilt or 0,rise or 0,slide or 0,flash)
+                    if unit.reflection then
+                        print("FROSTROOT",frame,"Decoy",origin:PointToObjectSpace(unit.reflection.now))
+                        for _,part in ipairs(unit.reflection.model:GetChildren()) do
+                            if part:IsA("BasePart") and part.Transparency<1 then
+                                print("FROSTPOSE",frame,"Twin"..part.Name,part.Size,origin:ToObjectSpace(part.CFrame),part.Transparency+(1-part.Transparency)*part.LocalTransparencyModifier)
+                            end
+                        end
+                    end
+                    if unit.echoRig then
+                        print("FROSTROOT",frame,"Echo",origin:PointToObjectSpace(unit.echoRig.now))
+                        for _,part in ipairs(unit.echoRig.model:GetChildren()) do
+                            if part:IsA("BasePart") and part.Transparency<1 then
+                                print("FROSTPOSE",frame,"Third"..part.Name,part.Size,origin:ToObjectSpace(part.CFrame),part.Transparency+(1-part.Transparency)*part.LocalTransparencyModifier)
+                            end
+                        end
+                    end
+                    for j=1,pool.flowN or 0 do
+                        local r=pool.streams[j]
+                        local b=r[1]
+                        local a=origin:ToObjectSpace(r[2].WorldCFrame)
+                        local d=origin:ToObjectSpace(r[3].WorldCFrame)
+                        print("FROSTARC",frame,b.Name,a.Position,a.Position+a.RightVector*b.CurveSize0,d.Position-d.RightVector*b.CurveSize1,d.Position,b.Width1,r.style,r.fade)
+                    end
+                    for key,bin in pairs(pool.meshes) do
+                        for j=1,bin.n do
+                            local part=bin[j]
+                            print("FROSTSHOT",frame,key.."_"..part.Name,part.Size,origin:ToObjectSpace(part.CFrame),part.Color,part.Transparency)
+                        end
+                    end
+                    for k=1,pool.n do
+                        local part=pool[k]
+                        if part.Transparency<.97 then
+                            print("FROSTSHOT",frame,part.Shape.Name.."_"..part.Name,part.Size,origin:ToObjectSpace(part.CFrame),part.Color,part.Transparency)
+                        end
+                    end
+                end
+                if record then
+                    local rig=unit.model
+                    local function count(...)
+                        local n=0
+                        for _,name in ipairs({...}) do if rig[name].Transparency==0 then n=n+1 end end
+                        return n
+                    end
+                    assert(count("IcePod","IceBreath","IceFull","IceCheeks")==1 and count("IceBell","IceSoft","IcePurse","IceRound","IceTight","IceSeal","IceClosed","IceBurst")==1,"face")
+                    if rig.IceClosed.Transparency==0 then flags.closed=true end
+                    assert((rig.GlacierEyes.Transparency==0)~=(rig.IceLids.Transparency==0),"blink")
+                    assert(rig.GlacierEyeR.Transparency==rig.GlacierEyes.Transparency and rig.IceLidR.Transparency==rig.IceLids.Transparency,"lids out of sync")
+                    local eyeL=rig.GlacierEyes.Transparency==0 and rig.GlacierEyes or rig.IceLids
+                    local eyeR=rig.GlacierEyeR.Transparency==0 and rig.GlacierEyeR or rig.IceLidR
+                    local left=unit.iceHead:PointToObjectSpace(eyeL.Position)
+                    local right=unit.iceHead:PointToObjectSpace(eyeR.Position)
+                    assert((eyeL.Size-eyeR.Size).Magnitude<.002 and (left-right*Vector3.new(1,1,-1)).Magnitude<.002,"animating eyes are not mirrored")
+                    if frame==18 then assert(rig.IceCheeks.Transparency==0 and rig.IceLids.Transparency==0) end
+                    if frame==26 then assert(rig.IceBurst.Transparency==0 and rig.IcePod.Transparency==0 and rig.GlacierEyes.Transparency==0) end
+                    for _,part in ipairs(unit.model:GetChildren()) do
+                        if part:IsA("BasePart") and part.Transparency<1 then
+                            print("FROSTPOSE",frame,part.Name,part.Size,origin:ToObjectSpace(part.CFrame),part.Transparency+(1-part.Transparency)*part.LocalTransparencyModifier)
+                        end
+                    end
+                end
+            end
+            if frame%60==0 then task.wait() end
+        end
+        for _,name in ipairs({"GlacierGlass","QuartzBlade","FrostOrbit","Helix","GlacierBed","RefractionArc","mirror","free","swapped","triple","tripleSwap","ChillCrystal","ChillSeed","ColdConvergence","CrownTower","IceMirror"}) do
+            assert(flags[name],"missing "..name.." in mode "..mode)
+        end
+        if mode==1 then
+            for _,id in ipairs({"SwapImage","SelfCrest","WhiteWake","meshGlacierGlass","meshQuartzBlade","meshIceFloe","meshIceMirror","meshFrostShard","meshFrostWake","meshFrostWave","VentIce","IceSurge","RimeCrescent","PressedIce","FrostSeam","ShatterFront","BreakLance","meshRimeArc"}) do assert(flags[id],id) end
+            assert(cues.iceThud2 and cues.iceShiver2,"layered hit audio")
+            assert(flags.frostTap and flags.frostBreak,"dual recoil")
+            assert(flags.closed and flags.SwapArrow and flags.SelfMarker and flags.SwapLanding and flags.RefractionChip and flags.FrostContact)
+            assert(flags.RimeThread and flags.FrozenMist and flags.GlassRim and flags.FrostFork,"fine paths")
+        end
+        if mode~=1 then assert(not flags.FrostContact and not flags.RefractionChip) end
+        if watch then assert(not flags.SwapArrow) end
+        if mode==1 then
+            b.hp,s.result,s.showAt=0,1,workspace:GetServerTimeNow()
+            a.mirror,a.echo=nil,nil
+            local t=146.81
+            storage.CourtView:SetAttribute("TestNow",t)
+            storage.PlantEffects:SetAttribute("TestNow",t)
+            view.display(s)
+            local ending={}
+            for i=0,60 do
+                local scene=view.capture(t+i/30,false,i/30)
+                local pool=scene.seeds
+                assert(scene.show.frostImpact==1.1 and scene.show.winner==1)
+                for _,bin in pairs(pool.meshes) do
+                    for j=1,bin.n do ending[bin[j].Name]=true end
+                end
+                for j=1,pool.n do ending[pool[j].Name]=true end
+            end
+            assert(ending.FinalBlade and ending.CrownSpear and ending.IceMirror and ending.FrozenCrater and ending.ChillCrystal,"finale")
+            print("FROST finale pass")
+        end
+        assert(not not flags.myGhost==(mode~=3) and not not flags.opaque==(mode~=1),"visibility mode")
+        assert(card.IcePod.LocalTransparencyModifier==0,"portrait changed")
+        print("FROST mode",mode,"pass",peak,b.hp,"owner translucent",flags.myGhost,"public solid",flags.opaque)
+        if not watch then view.display({phase="garden"}) end
+    end
+    return "PASS optical meshes, finale, rounded pod, calyx, delayed frost crystals, three bodies, farthest swap, owner-only cues, expiry, dual, sparse, spectator"
+end
+local ok,msg=xpcall(run,debug.traceback)
+if not ok then msg="CLIENT ERROR "..tostring(msg) end
+game.ReplicatedStorage.FrostResult:FireServer(msg)
+]=]
+local answer=test:ExecutePlayModeAsync({})
+print("FROST TEST",answer)
+if not answer then task.wait(66) end

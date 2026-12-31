@@ -1,0 +1,80 @@
+-- Loaded only by the local Studio test runner. Pin the training positions so
+-- this exercises real input, snapshots, contact and release on every run.
+local test=game:GetService("StudioTestService")
+local probe=Instance.new("RemoteEvent",game.ReplicatedStorage)
+probe.Name="SpiralCheck"
+local server=game.ServerScriptService.Duel
+local source,n=server.Source:gsub("Combat%.step%(b,1/60%)",[=[
+if b.time==0 then
+    local a,z=table.unpack(b.balls)
+    a.x,a.y,z.x,z.y=40,80,103,80
+    a.vx,a.vy,z.vx,z.vy=0,0,0,0
+end
+Combat.step(b,1/60)
+]=])
+assert(n==1)
+server.Source=source.."\n"..[=[
+local test=game:GetService("StudioTestService")
+Storage.SpiralCheck.OnServerEvent:Once(function(_,msg)
+    print("SPIRAL MATCH SERVER",msg)
+    test:EndTest(msg)
+end)
+task.delay(46,function() test:EndTest("TIMEOUT") end)
+]=]
+local client=game.StarterPlayer.StarterPlayerScripts.DuelClient
+client.Source=client.Source.."\n"..[=[
+local function check()
+    local function waitFor(f)
+        local start=os.clock()
+        while not f() do
+            if os.clock()-start>11 then error("timeout "..state.phase) end
+            Run.Heartbeat:Wait()
+        end
+    end
+    waitFor(function() return state.phase=="choose" end)
+    emit("choose","Husk")
+    waitFor(function() return state.phase=="launch" end)
+    emit("launch",{heading=0,manual=true})
+    waitFor(function() return state.phase=="fight" and spiralPanel.button.Visible end)
+    local stage=assert(workspace:FindFirstChild("DuelCourt_"..state.field.id))
+    local cast,held,slow,done=0,false,false,false
+    local top=0
+    local press=function()
+        beginInput({KeyCode=Enum.KeyCode.E,UserInputType=Enum.UserInputType.Keyboard},false)
+    end
+    press()
+    waitFor(function()
+        local a,z=table.unpack(state.balls)
+        if a.drillUsed and not done then
+            done=true
+            assert(not spiralPanel.button.AutoButtonColor)
+            press()
+            emit("special",0)
+        end
+        if z.drillSlow then slow=true end
+        if z.drillHeld then held=true end
+        for _,e in ipairs(state.events or {}) do
+            if e.id>top then
+                top=e.id
+                if e.fx=="Drill" and e.kind=="bloom" then cast+=1 end
+                if e.fx=="DrillCrash" then assert(e.amount==110 and e.direct) end
+            end
+        end
+        return state.time>2.5
+    end)
+    print("SPIRALMATCH",cast,held,slow,done)
+    assert(cast==1 and held and slow and done)
+    assert(not state.balls[2].drillHeld and stage:FindFirstChild("CrushDent",true))
+    emit("leave")
+    waitFor(function() return not stage.Parent end)
+    return "PASS E, duplicate rejection, snapshots, pressure, wall damage, scar and exit"
+end
+local ok,msg=pcall(check)
+if not ok then msg="CLIENT ERROR "..tostring(msg) end
+print("SpiralMatch",msg)
+Storage.SpiralCheck:FireServer(msg)
+]=]
+local result=test:ExecutePlayModeAsync({})
+print("V116 MATCH RESULT",result)
+if result==nil then task.wait(48) end
+print("DONE")

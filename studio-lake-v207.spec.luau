@@ -1,0 +1,247 @@
+-- Local, unsaved Studio exercise of both player and spectator presentation.
+local test=game:GetService("StudioTestService")
+local store=game.ReplicatedStorage
+local result=Instance.new("RemoteEvent",store)
+result.Name="FrostResult"
+local scripts=game.StarterPlayer.StarterPlayerScripts
+for _,o in ipairs(game:GetDescendants()) do
+    if o:IsA("LuaSourceContainer") and (o:IsDescendantOf(store) or o:IsDescendantOf(scripts) or o:IsDescendantOf(game.ServerScriptService)) then
+        local f,why=loadstring(o.Source)
+        assert(f,o.Name.." "..tostring(why))
+    end
+end
+print("FROST compiled")
+game.ServerScriptService.Duel.Source=[=[
+local test=game:GetService("StudioTestService")
+game.ReplicatedStorage.FrostResult.OnServerEvent:Once(function(_,msg) print("FROST SERVER",msg) test:EndTest(msg) end)
+task.delay(258,function() test:EndTest("TIMEOUT") end)
+]=]
+for _,m in ipairs({store.CourtView,store.PlantEffects}) do
+    m.Source=m.Source:gsub("os%.clock%(%)","(script:GetAttribute('TestNow') or os.clock())")
+end
+store.GardenFX.Source=store.GardenFX.Source:gsub("return G%s*$",[=[
+function G.frostWarm()
+    local count=0
+    for _,k in ipairs({"IceMirror","FrostShard","IceFloe","GlacierGlass","QuartzBlade","FrostWake","FrostWave","RimeArc","PolarJet","RimeDart","CrownLance","AuroraSail","PrismWing","IceHeart"}) do
+        if templates[k] then count=count+1 end
+    end
+    for _,tag in ipairs({"Dawn","Night"}) do
+        for _,k in ipairs({"IceMirror","FrostShard","IceFloe","GlacierGlass","QuartzBlade","FrostWake","FrostWave","RimeArc","PolarJet","RimeDart","CrownLance","AuroraSail","PrismWing","IceHeart","Vane","Facet","Plume","Pearl","Cygnus","FlightWing","Pane1","Pane2","Pane3"}) do
+            if templates[tag..k] then count=count+1 end
+        end
+    end
+    return count
+end
+return G
+]=])
+store.CourtView.Source=store.CourtView.Source:gsub("return View%s*$",[=[
+function View.capture(t,watch,final)
+    local scene=watch and spectators[99] or active
+    if final then scene.show.at=workspace:GetServerTimeNow()-final end
+    draw(scene,t)
+    return scene
+end
+return View
+]=])
+scripts.DuelClient.Source=[=[
+-- Batch the numeric geometry records so the Studio log panel never has
+-- to queue a separate redraw per mesh, especially during three-body casts.
+local rawPrint=print
+local pending={}
+local function flush()
+    if #pending>0 then rawPrint(table.concat(pending,"\n")) table.clear(pending) end
+end
+local function print(name,...)
+    if name=="FROSTPOSE" or name=="FROSTSHOT" or name=="FROSTARC" or name=="FROSTFOG" then
+        local row={name}
+        for j=1,select("#",...) do row[j+1]=tostring(select(j,...)) end
+        pending[#pending+1]=table.concat(row," ")
+        if #pending==14 then flush() end
+    else
+        flush()
+        rawPrint(name,...)
+    end
+end
+local function run()
+    local storage=game.ReplicatedStorage
+    local C=require(storage.Combat)
+    local view=require(storage.CourtView)
+    local timing=require(storage.ShowTiming)
+    local show=require(storage.PlantShow)
+    local cast=require(storage.GardenCast)
+    local garden=require(storage.GardenFX)
+    local display=require(storage.DisplaySettings)
+    local audio=require(storage.CourtAudio)
+    local models=require(storage.PlantModels)
+    game:GetService("RunService"):UnbindFromRenderStep("GardenCourt")
+    models.prepareCourt()
+    local function look(style,on)
+        return {{tier=5,skin=2,form=style,effects=true,skinEffects=on},{tier=1,skin=1,effects=true}}
+    end
+    models.prioritize({"Frost","Pea"},look(1,true),1)
+    for _,k in ipairs({"Dawn","Night","FrostFive"}) do garden.prepare(k) end
+    local deadline=os.clock()+66
+    repeat task.wait(.2) until (cast.winter(1) and cast.winter(2) and garden.ready("Dawn") and garden.ready("Night") and not audio.pending()) or os.clock()>deadline
+    assert(cast.ready("Frost"),"no Frost rig")
+    local loaded=0
+    for _,stem in ipairs({"halo","noct"}) do
+        for _,id in ipairs({"Drop","Seed","Shell","Rise","Pull","Wing","Fold","Break","Pearls","Turn","Trio","Pair","Wind","Cast","Throw","Crown","Pulse","Drive","Bite","Pierce","Weight","Wake","Hush","Glass","Chip","Foot","Guard","Answer","Shiver","Ready","Skim","Wall","Flight","Charge"}) do
+            assert(audio.source(stem..id)=="本地","missing "..stem..id)
+            loaded+=1
+        end
+    end
+    print("LAKE",loaded,"audio sources")
+    local cues={}
+    local oldPlay=audio.play
+    audio.play=function(s,id,at,gain,pitch,key,...)
+        if id:match("^halo") or id:match("^noct") then cues[id]=true end
+        return oldPlay(s,id,at,gain,pitch,key,...)
+    end
+    local function clock(t)
+        storage.CourtView:SetAttribute("TestNow",t)
+        storage.PlantEffects:SetAttribute("TestNow",t)
+    end
+    local function collect(scene,found)
+        local p=scene.seeds
+        assert(p.n+p.used<=p.cap,"pool overflow")
+        for _,part in ipairs(p.root:GetChildren()) do
+            if part:IsA("BasePart") and part.Transparency<.992 then
+                assert(part.Position.X==part.Position.X,"infinite transform "..part.Name)
+                found[part.Name]=true
+            end
+        end
+    end
+    local function geometry(scene,stage,style,j)
+        local center,d,dir=show.camera(scene,stage.b,38,1.6,0)
+        local cf=CFrame.lookAt(center+dir*d,center)
+        local function save(part,actor)
+            if not part:IsA("BasePart") then return end
+            local opacity=(1-part.Transparency)*(1-part.LocalTransparencyModifier)
+            if opacity<.04 then return end
+            local color=part.Color
+            local x=cf:ToObjectSpace(part.CFrame)
+            if x.Position.Z>0 then return end
+            local function n(v) return tostring(math.round(v*1000)) end
+            local row={style,j,actor,part.Name:gsub("%s+",""),color:ToHex(),n(opacity),n(part.Size.X),n(part.Size.Y),n(part.Size.Z)}
+            for _,u in ipairs({x:GetComponents()}) do table.insert(row,n(u)) end
+            print("FROSTPOSE",table.concat(row," "))
+        end
+        for _,p in ipairs(scene.seeds.root:GetChildren()) do save(p,0) end
+        for i,a in ipairs(scene.actors) do
+            for _,p in ipairs(a.model:GetDescendants()) do save(p,i) end
+        end
+    end
+    local seq=0
+    for _,style in ipairs({1,2}) do
+        for mode=1,4 do
+            local watch=mode==3
+            seq+=1
+            display.sparse=mode==2
+            display.reduce=mode==2
+            local s=C.startDuel({"Frost","Pea"},{0,math.pi},nil,{true,true})
+            s.field={id=99,x=0,y=0,z=0,scale=C.studsPerUnit}
+            s.phase,s.generation,s.seat=watch and "observe" or "fight",seq,not watch and 1 or nil
+            s.looks=look(style,mode~=4)
+            local a,b=table.unpack(s.balls)
+            a.x,a.y,b.x,b.y=45,80,165,80
+            a.vx,a.vy,b.vx,b.vy=0,0,0,0
+            a.nextShot,b.nextShot=0,math.huge
+            local seen={}
+            math.randomseed(161)
+            local start=100+seq*18
+            for j=1,(mode==1 and 584 or mode==4 and 4 or 210) do
+                if C.canFrost(a) and s.time>=6.24 then assert(C.special(s,1,0)) end
+                if s.time>=7.45 and not a.swapped and C.canSwap(a,s.time,b) then assert(C.swap(s,1)) end
+                a.aim=math.atan2(b.y-a.y,b.x-a.x)
+                C.step(s,1/60)
+                if j==1 or j%2==0 then
+                    local t=start+s.time
+                    clock(t)
+                    if watch then view.observe(s) else view.display(s) end
+                    local scene=view.capture(t,watch)
+                    collect(scene,seen)
+                    if j%36==0 then task.wait() end
+                end
+            end
+            if mode==1 then
+                assert(a.frostUsed and a.swapped,"E or Q missing")
+                for _,name in ipairs({"PrismBevel","FissureLight","StackSeed","EndCrystal","RimeBorder","MirrorBirth",
+                  style==2 and "TurningGlass" or "SwapQuill",style==2 and "EclipseTooth" or "LotusBud"}) do
+                    assert(seen[name],"unseen combat "..name)
+                end
+                assert(not seen.SwanHead and not seen.CrownSwan,"full swan reserved for coda")
+            end
+            local count=mode==1 and 2 or mode==2 and 1 or 0
+            b.hp,s.result,s.showAt=0,1,workspace:GetServerTimeNow()
+            a.mirror,a.echo,a.frostImages=nil,nil,count
+            local t=start+11
+            clock(t)
+            if watch then view.observe(s) else view.display(s) end
+            local ending,peak={},0
+            for i=0,(mode==4 and 62 or 85) do
+                local age=i/30
+                clock(t+age)
+                local scene=view.capture(t+age,watch,age)
+                local stage=scene.show
+                local l=scene.actors[2].showPose
+                collect(scene,ending)
+                local pool=scene.seeds
+                peak=math.max(peak,pool.n+pool.used)
+                if mode==4 then
+                    assert(not stage.lake and stage.duration==2.02 and not ending.SwanHeart,"stock clock")
+                else
+                    assert(stage.lake==style and stage.duration==2.8 and stage.frostImages==count,"clock")
+                    assert(stage.frostImpact==(style==2 and 2.04 or 1.92),"sync")
+                    if age>=.45 then
+                        assert(math.abs((stage.b-l.pos):Dot(stage.axis))<.01 and l.spin==0,"ballistic exit")
+                    end
+                    if age<stage.frostImpact then assert((l.fade or 0)==0,"lost target") end
+                    if age>2.2 then assert(l.fade==1,"visible loser") end
+                    if i==22 then
+                        local copies=scene.seeds.refractions or {}
+                        assert((copies.FinalReflection1~=nil)==(count>0) and (copies.FinalReflection2~=nil)==(count>1),"projection count")
+                    end
+                    for _,aspect in ipairs({.5625,1.6}) do
+                        local c,d,n=show.camera(scene,stage.b,38,aspect,0)
+                        assert(d>=12 and d<100 and math.abs(n.Magnitude-1)<.01,"camera")
+                        if age>=1.1 and age<=stage.impact then
+                            local cf=CFrame.lookAt(c+n*d,c)
+                            local x=cf:PointToObjectSpace(l.pos+Vector3.new(0,2,0))
+                            assert(math.abs(x.X)<-x.Z*.306*aspect and math.abs(x.Y)<-x.Z*.306,"off screen")
+                        end
+                    end
+                    if mode==1 and (i%2==0 or i==47 or i==57 or i==61 or i==65) then geometry(scene,stage,style,i) end
+                end
+                if i%12==0 then task.wait() end
+            end
+            if mode~=4 then
+                for _,name in ipairs({"SwanHead","SwanBill","LakeShatter",style==2 and "MirrorCage" or "LotusCrystal",style==2 and "LakeMoon" or "LakeSun"}) do assert(ending[name],"unseen "..name) end
+                assert(ending.LakeFeather or ending.LakeFlight,"flight feathers")
+                if mode==1 then assert(ending.Horizon and ending.MirrorSheet and ending.LakeFeather,"surface bake") end
+                assert(not (ending.CrownSpear or ending.FinalBlade or ending.TwinCore),"old ending")
+            end
+            print("LAKE",style,mode,"peak",peak,"PASS")
+            if not watch then view.display({phase="garden"}) end
+        end
+    end
+    for _,prefix in ipairs({"halo","noct"}) do
+        for _,id in ipairs({"Break","Drop","Crown","Cast","Bite","Turn","Wake"}) do assert(cues[prefix..id],"missing cue "..prefix..id) end
+    end
+    return "PASS V207 dawn and night, two camera aspects, 0/1/2 projections, spectator, sparse/reduced, original, 68 local cues"
+end
+local ok,msg=xpcall(run,debug.traceback)
+flush()
+if not ok then msg="CLIENT ERROR "..tostring(msg) end
+game.ReplicatedStorage.FrostResult:FireServer(msg)
+]=]
+local finished=false
+local watch=game:GetService("LogService").MessageOut:Connect(function(message)
+    if string.match(message,"^FROST SERVER ") then finished=true end
+end)
+local answer=test:ExecutePlayModeAsync({})
+print("FROST TEST",answer)
+if not answer then
+    local limit=os.clock()+152
+    repeat task.wait(.5) until finished or os.clock()>=limit
+end
+watch:Disconnect()

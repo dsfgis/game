@@ -1,0 +1,20 @@
+param([ValidateSet('solar','practice','stage','bag')][string]$Take='solar')
+$ErrorActionPreference='Stop'
+$studio=(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Roblox\Versions\version-*\RobloxStudioBeta.exe') -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+if(!$studio){throw 'Studio not found'}
+$place=@{solar='PlantDuel-Highlands-V195';practice='PlantDuel-V195-Practice';stage='PlantDuel-V195-Showcase';bag='PlantDuel-V195-Backpack'}[$Take]
+$folder=Join-Path $PSScriptRoot 'work\FirePea195\final'
+[void][IO.Directory]::CreateDirectory($folder)
+$source=Join-Path $PSScriptRoot "studio-$Take-v195.spec.luau"
+$log=Join-Path $folder "$Take.log"
+$file=Join-Path $folder "$Take.rbxlx"
+if(Test-Path -LiteralPath "$file.lock"){throw "Already open $file"}
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "$place.rbxlx") -Destination $file
+$arguments=@('--task','RunScript','--localPlaceFile',('"{0}"' -f $file),'--runScriptFile',('"{0}"' -f $source),'--outputFile',('"{0}"' -f $log),'--quitAfterExecution')
+$start=Get-Date
+$job=Start-Process -FilePath $studio -ArgumentList $arguments -WindowStyle Hidden -PassThru
+if(!$job.WaitForExit(230000)){throw "Session timeout $Take"}
+if(!(Test-Path -LiteralPath $log) -or (Get-Item -LiteralPath $log).LastWriteTime -lt $start){throw "No output $log"}
+Select-String -LiteralPath $log -Pattern '^SOLAR |Error|ERROR|fallback|\.luau:' -Encoding utf8 | Select-Object -Last 24 | ForEach-Object { $_.Line.Substring(0,[Math]::Min(280,$_.Line.Length)) }
+if(Select-String -LiteralPath $log -Pattern 'Failed to load sound .*FirePea|Failed to load sound .*PlantDuelV195/|unexpected error while invoking callback|^ReplicatedStorage\..*:\d+: |^SOLAR (TEST|SERVER) ERROR' -Quiet){throw "Runtime error $log"}
+if(!(Select-String -LiteralPath $log -Pattern '^SOLAR (TEST|SERVER)\s+PASS' -Quiet)){Get-Content -LiteralPath $log -Tail 10;throw "No clean pass $log"}

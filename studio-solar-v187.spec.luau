@@ -1,0 +1,170 @@
+-- Exercise the real client modules in an unsaved local Studio session.
+local store=game.ReplicatedStorage
+local test=game:GetService("StudioTestService")
+local scripts=game.StarterPlayer.StarterPlayerScripts
+for _,o in ipairs(game:GetDescendants()) do
+    if o:IsA("LuaSourceContainer") and (o:IsDescendantOf(store) or o:IsDescendantOf(scripts) or o:IsDescendantOf(game.ServerScriptService)) then
+        local ok,err=loadstring(o.Source)
+        assert(ok,o.Name.." "..tostring(err))
+    end
+end
+print("SOLAR compiled")
+Instance.new("RemoteEvent",store).Name="SolarResult"
+game.ServerScriptService.Duel.Source=[=[
+local test=game:GetService("StudioTestService")
+game.ReplicatedStorage.SolarResult.OnServerEvent:Once(function(_,msg)
+    print("SOLAR SERVER",msg)
+    test:EndTest(msg)
+end)
+task.delay(116,function() test:EndTest("TIMEOUT") end)
+]=]
+for _,m in ipairs({store.CourtView,store.PlantEffects}) do
+    m.Source=m.Source:gsub("os%.clock%(%)","(script:GetAttribute('TestNow') or os.clock())")
+end
+store.CourtView.Source=store.CourtView.Source:gsub("return View%s*$",[=[
+function View.capture(t,watch)
+    local scene=watch and assert(spectators[99],"missing spectator") or active
+    draw(scene,t)
+    return scene
+end
+return View
+]=])
+scripts.DuelClient.Source=[=[
+local function run()
+    local storage=game.ReplicatedStorage
+    local C=require(storage.Combat)
+    local book=require(storage.PlantBook)
+    local view=require(storage.CourtView)
+    require(storage.PlantModels).prepareCourt()
+    local cast=require(storage.GardenCast)
+    local gui=require(storage.GardenUI)
+    local display=require(storage.DisplaySettings)
+    local sounds={}
+    require(storage.CourtAudio).play=function(_,id) sounds[id]=true end
+    game:GetService("RunService"):UnbindFromRenderStep("GardenCourt")
+    assert(C.isPlayable("FirePea") and book.quality.FirePea==5)
+    local panel=Instance.new("Frame")
+    local port,card=gui.portrait(panel,"FirePea",true,1)
+    local deadline=os.clock()+38
+    repeat task.wait(.12) until cast.ready("FirePea") or os.clock()>deadline
+    local loaded,fine=cast.ready("FirePea")
+    print("SOLAR Geometry",loaded,fine,card:GetAttribute("Geometry"))
+    assert(loaded and card:FindFirstChild("Hearth6"),"No crown")
+    local function batch(frame,unit,pool,base,face)
+        local lines={}
+        local function add(...)
+            local data={}
+            for i=1,select("#",...) do data[i]=tostring(select(i,...)) end
+            lines[#lines+1]=table.concat(data," ")
+            if #lines>9 then print(table.concat(lines,"\n")) table.clear(lines) end
+        end
+        for _,p in ipairs(frame>=2000 and unit:GetDescendants() or unit:GetChildren()) do
+            if p:IsA("MeshPart") and p.Transparency<1 then
+                add("SUNPOSE",frame,p.Name,p.Size,base:ToObjectSpace(p.CFrame),p.Transparency)
+            elseif frame>=2000 and p:IsA("Part") and p.Transparency<1 then
+                local mesh=p:FindFirstChildOfClass("SpecialMesh")
+                add("SUNSHOT",frame,p.Shape.Name.."_"..p.Name,mesh and p.Size*mesh.Scale or p.Size,base:ToObjectSpace(p.CFrame),p.Color,p.Transparency)
+            end
+        end
+        for _,p in ipairs(face or {}) do
+            if p.Transparency<1 then
+                add("SUNSHOT",frame,"Ball_"..p.Name,p.Size,base:ToObjectSpace(p.CFrame),p.Color,p.Transparency)
+            end
+        end
+        if pool then
+            for i=1,pool.n do
+                local p=pool[i]
+                if p.Transparency<1 then
+                    add("SUNSHOT",frame,p.Shape.Name.."_"..p.Name,p.Size,base:ToObjectSpace(p.CFrame),p.Color,p.Transparency)
+                end
+            end
+        end
+        if #lines>0 then print(table.concat(lines,"\n")) end
+    end
+    for _,i in ipairs({0,1,2,3,4}) do
+        local t=2+i*.51
+        local u={snapshot={vx=0,vy=0,fireSince=(i>0 and i<4) and 0 or nil,fireStage=3},sim=({0,.25,.78,1.22,1.33})[i+1],
+            fire=i==4 and t-.105 or nil,light={},phase=2}
+        cast.pose(card,CFrame.new(),t,u)
+        batch(i,card,nil,CFrame.new())
+        print("SOLAR Crown",i,card.Hearth1.Size)
+    end
+    if fine then
+        assert(card:FindFirstChild("SolarIcePod") and not card:FindFirstChild("IcePrism1"))
+        display.modelMode=2
+        cast.pose(card,CFrame.new(),4)
+        assert(card:FindFirstChild("Hearth1") and not card:GetAttribute("Sculpted"))
+        display.modelMode=1
+        cast.pose(card,CFrame.new(),5)
+        assert(card:GetAttribute("Sculpted"))
+        print("SOLAR fallback passed")
+    end
+    for mode=1,3 do
+        local watch=mode==3
+        view.display({phase="garden"})
+        display.sparse=mode==2
+        display.reduce=mode==2
+        local s=C.startDuel({"FirePea","Pea"},{0,math.pi})
+        s.field={id=99,x=0,y=0,z=0,scale=C.studsPerUnit}
+        s.phase,s.generation,s.seat=watch and "observe" or "fight",mode,not watch and mode or nil
+        s.looks={{tier=1,skin=1,effects=true},{tier=1,skin=1,effects=true}}
+        local a,b=table.unpack(s.balls)
+        a.x,a.y,b.x,b.y=57,80,171,80
+        a.vx,a.vy,b.vx,b.vy=0,0,0,0
+        a.nextShot,b.nextShot=.41,math.huge
+        C.fireControl(s,1,"manual")
+        local seen,peak,maxR={},0,0
+        for frame=0,570 do
+            local dx=b.x-a.x
+            if frame>=79 and frame<=125 then a.aim=math.atan2(10-b.y-a.y,dx)
+            elseif frame>=167 and frame<=258 then a.aim=math.atan2(2*(C.height-14.3)+b.y-a.y,dx)
+            else a.aim=math.atan2(b.y-a.y,dx) end
+            if frame==29 or frame==84 or frame==177 or frame==452 then C.fireControl(s,1,"down") end
+            if frame==32 or frame==124 or frame==257 or frame==530 then C.fireControl(s,1,"up") end
+            if frame==351 then assert(C.special(s,1,a.aim)) end
+            C.step(s,1/60)
+            if frame%2==0 then
+                local clock=120+mode*15+s.time
+                storage.CourtView:SetAttribute("TestNow",clock)
+                storage.PlantEffects:SetAttribute("TestNow",clock)
+                if watch then view.observe(s) else view.display(s) end
+                local scene=view.capture(clock,watch)
+                local unit,pool=scene.actors[1],scene.seeds
+                assert(unit.solarPort and unit.solarPort.X==unit.solarPort.X,"port")
+                peak=math.max(peak,pool.n)
+                maxR=math.max(maxR,b.sunRings or 0)
+                for j=1,pool.n do
+                    local p=pool[j]
+                    if p.Transparency<1 then seen[p.Name]=true end
+                end
+                if mode==1 then
+                    local base=CFrame.new(unit.now)
+                    batch(1000+frame,unit.model,pool,base)
+                    batch(2000+frame,scene.actors[2].model,nil,base,scene.actors[2].faceBits)
+                    print("SUNROOT",1000+frame,base:PointToObjectSpace(scene.actors[2].now),b.hp)
+                end
+                if frame%60==0 then task.wait() end
+            end
+        end
+        print("SOLAR view",mode,peak,maxR,b.hp,seen.FireGuide,seen.SunRibbon)
+        assert(math.abs(b.hp-687.3)<.001 and a.contacts==7,"inconsistent playback")
+        assert((seen.FireGuide==true)==(mode==1),"private aim")
+        assert(seen.FirePrediction==seen.FireGuide and seen.SolarBoundary3 and seen.FireFlash and seen.SunRibbon and maxR==3)
+    end
+    print("SOLAR renders passed")
+    return "PASS models, shots, three rings, local prediction, spectator, reduced effects"
+end
+local ok,result=xpcall(run,debug.traceback)
+game.ReplicatedStorage.SolarResult:FireServer(ok and result or "ERROR "..tostring(result))
+]=]
+local finished=false
+local conn=game:GetService("LogService").MessageOut:Connect(function(msg)
+    if msg:match("^SOLAR SERVER ") then finished=true end
+end)
+local answer=test:ExecutePlayModeAsync({})
+print("SOLAR TEST",answer)
+if not answer then
+    local limit=os.clock()+124
+    repeat task.wait(.4) until finished or os.clock()>limit
+end
+conn:Disconnect()

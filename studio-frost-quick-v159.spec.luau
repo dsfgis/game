@@ -1,0 +1,74 @@
+-- Unsaved Studio exercise. Pin both players only until the seventh real hit.
+local test=game:GetService("StudioTestService")
+local report=Instance.new("RemoteEvent",game.ReplicatedStorage)
+report.Name="FrostReport"
+local server=game.ServerScriptService.Duel
+local src,count=server.Source:gsub("Combat%.step%(b,1/60%)",[=[
+if b.balls[1].kind=="Frost" and not b.balls[1].frostReady and not b.balls[1].frostUsed then
+    local a,z=table.unpack(b.balls)
+    a.x,a.y,z.x,z.y=52,80,160,80
+    a.vx,a.vy,z.vx,z.vy=0,0,0,0
+    a.aim=0
+end
+Combat.step(b,1/60)
+]=])
+assert(count==1)
+server.Source=src..[=[
+
+local test=game:GetService("StudioTestService")
+game.ReplicatedStorage.FrostReport.OnServerEvent:Once(function(_,msg)
+    print("FROST QUICK",msg)
+    test:EndTest(msg)
+end)
+task.delay(55,function() test:EndTest("Deadline") end)
+]=]
+local client=game.StarterPlayer.StarterPlayerScripts.DuelClient
+client.Source..=[=[
+
+task.defer(function()
+    local function run()
+        local function check(name,fn)
+            local start=os.clock()
+            repeat task.wait(.06) until fn() or os.clock()-start>13
+            assert(fn(),name.." did not complete in phase "..tostring(state.phase))
+            print("QUICK",name)
+        end
+        check("picker",function() return state.phase=="choose" and root:FindFirstChild("Seed_Frost",true) end)
+        local card=root:FindFirstChild("Seed_Frost",true)
+        check("card dealt",function() return card.Visible and card.AbsoluteSize.X>0 end)
+        task.wait(.35)
+        local bounds=root.AbsolutePosition+root.AbsoluteSize
+        print("FROST PICK",card.AbsolutePosition,card.AbsoluteSize,bounds)
+        assert(state.practice and card.Visible and card.AbsoluteSize.X>0 and card.AbsoluteSize.Y>0,"practice card")
+        assert(card.AbsolutePosition.X+card.AbsoluteSize.X<=bounds.X+1)
+        assert(card.AbsolutePosition.Y+card.AbsoluteSize.Y<=bounds.Y+1)
+        emit("team",{quick=true,player="Frost",bot="Pea",level=1})
+        check("launch",function() return state.phase=="launch" end)
+        assert(state.choices[state.seat]=="Frost")
+        emit("launch",{heading=0,manual=false})
+        check("fight",function() return state.phase=="fight" and special.Visible end)
+        for _,id in ipairs({"budFrost","popFrost"}) do
+            local clip=game:GetService("SoundService"):FindFirstChild("Template_"..id)
+            check(id,function() return clip and clip.IsLoaded end)
+            assert(clip.SoundId=="rbxasset://sounds/PlantDuelV159/"..id..".wav")
+            print("FROST AUDIO",id,clip.TimeLength)
+        end
+        local function me() return state.balls[state.seat] end
+        assert(me().kind=="Frost" and specialTitle.Text:find("霜镜双生"))
+        check("real hits",function() return me().frostReady end)
+        assert(state.balls[3-state.seat].frost==6)
+        specialInput()
+        check("free",function() return me().mirror and me().mirror.free and swap.Visible end)
+        check("legal",function() return Rules.canSwap(me(),state.time,state.balls[3-state.seat]) end)
+        swapInput()
+        check("swap reply",function() return me().swapped and me().swapAt>state.time end)
+        assert(me().mirror.free and me().frostUsed and not swap.AutoButtonColor)
+        return "PASS practice picker, launch, both V159 audio clips, real Frost hits, E, Q, server reply and cooldown"
+    end
+    local ok,msg=xpcall(run,debug.traceback)
+    game.ReplicatedStorage.FrostReport:FireServer((ok and "" or "ERROR ")..tostring(msg))
+end)
+]=]
+local answer=test:ExecutePlayModeAsync({})
+print("QUICK test",answer)
+if not answer then task.wait(64) end

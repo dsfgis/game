@@ -1,0 +1,121 @@
+do
+    -- Exercise the same event routing, channel gate, camera sum and preference reset as the client.
+    local function extract(file,a,b)
+        local s=source[file]
+        return s:sub(assert(s:find(a,1,true)),assert(s:find(b,1,true))-1)
+    end
+    local feedback=dofile("src/ImpactFeedback.luau")
+    env.Feedback,env.Effects,env.Display=feedback,{feedback=feedback},Display
+    local pulse=assert(load(extract("PlantEffects","local function pulseCamera(","-- Defer the presentation").."return pulseCamera","pulse","t",env))()
+    local sample=assert(load(extract("CourtView","local function cameraKick(","-- Fit the outer edge").."return shakeOffset","offset","t",env))()
+    local s={seat=1,actors={{solarPort=vec(0,0,0)},{}},field={scale=.2}}
+    local function cue(kind,time,n)
+        local hit=kind=="hit"
+        local e={kind=kind,seat=hit and 2 or 1,fx="FirePea",stage=3,banks=n,nx=1,ny=0,inX=-1,inY=0,
+            x=0,y=0,direct=hit,contact=hit and "pierce" or nil,duration=.24}
+        FX.event(s,e,time,false,pulse,function()return{}end)
+        return e
+    end
+    feedback.configure(s,1,0)
+    for _,fps in ipairs({30,60,120}) do
+        local worst=1
+        for i=0,16 do
+            cue("bank",0,1)
+            local peak=0
+            for k=0,fps do
+                local v=sample(s,(k+i/16)/fps)
+                if v then peak=math.max(peak,v.X) end
+            end
+            worst=math.min(worst,peak/.133)
+        end
+        print("PASS rail peak",fps,worst)
+        assert(worst>.82)
+    end
+    cue("bloom",0,0);cue("bank",.014,1)
+    local e=cue("hit",.028,3)
+    assert(s.solarShotPulse and s.solarRailPulse and s.solarHitPulse)
+    assert(sample(s,.029).Magnitude>0)
+    -- Contact, interval, delayed pressure. The next blast wins over
+    -- a preceding camera channel even when both events land together.
+    for n,d in ipairs({.06,.08,.09}) do
+        cue("bank",.5,n)
+        assert(math.abs(s.solarRailPulse.duration-d)<1e-6)
+        assert(sample(s,.5+.031).X>.075)
+        assert(not sample(s,.501+d))
+    end
+    cue("hit",1,3)
+    local fast=sample(s,1).X
+    local dip=sample(s,1.044)
+    local late=sample(s,1.072).X
+    assert(fast>.345 and (not dip or dip.Magnitude<.06) and late>fast)
+    assert(not sample(s,1.232))
+    print("PASS 60/80/90ms, initial contact, valley and delayed peak",fast,late)
+    feedback.reward(s,e,.028)
+    assert(s.reward and s.reward.accent)
+    cue("bank",.03,3)
+    assert(sample(s,.093).Magnitude<=.520001)
+    feedback.configure(s,0,0)
+    assert(not sample(s,.031))
+    feedback.configure(s,.5,0)
+    Display.reduce=true;cue("bank",.2,1);assert(not sample(s,.21))
+    Display.reduce=false;s.seat=nil;cue("hit",.3,3);assert(not sample(s,.31))
+    s.seat=2;cue("hit",.4,3);assert(sample(s,.42).Magnitude>0 and not sample(s,.71))
+    print("PASS separated near-wall shots, observer, victim, cap, reduced motion and camera off")
+
+    -- Check that the old segment persists briefly at an L turn. No cross-court chord.
+    local pts={}
+    local function mark(_,key,cf,size,_,a)
+        if key=="Plasma" and size.X==size.Z then
+            pts[#pts+1]=cf.Position
+        end
+    end
+    local fx=assert(loadfile("src/FirePeaFX.luau","t",env))()(Combat,Audio,Display,point,mark)
+    for _,low in ipairs({false,true}) do
+        local life=low and .30 or .48
+        local scene={seeds={light=low},field={scale=.1333,y=0},actors={{},{}}}
+        local v={balls={{},{}},buds={}}
+        scene.solarTraces={[1]={at=1,id=314,leg=2,dist=24,path={
+            {x=12,y=14,dx=1,dy=0,d=48,speed=250},{x=60,y=14,dx=0,dy=1,d=69,speed=275}}}}
+        pts={}
+        fx.draw(scene,v,1,0,1.016)
+        local before,after=0,0
+        for _,p in ipairs(pts) do
+            local x,z=p.X/.1333,p.Z/.1333
+            if math.abs(x-60)<.54 and z>14 and z<39 then after=after+1
+            elseif math.abs(z-14)<.54 and x>=12 and x<=60 then before=before+1
+            else error("chord between segments") end
+        end
+        assert(before>0 and after>0)
+        pts={}
+        fx.draw(scene,v,2,0,1+life+.001)
+        assert(#pts==0 and not next(scene.solarTraces))
+        print("PASS corner embers and cleanup",low,before,after)
+    end
+    -- Replay events on the same audio slot within a frame using the live audio code.
+    local tape={Audio={},solarBank={},bank={},solarAliases={},levels={},sweet={},ace={},impactBank={},drillBank={},
+        TweenInfo={new=function()return {}end}}
+    setmetatable(tape,{__index=_G})
+    local playCount=0
+    tape.game={GetService=function()return {AddItem=function()end,Create=function(_,s)
+        return {Play=function()s.faded=true end} end} end}
+    for i=1,3 do
+        local key="sunBank"..i
+        tape.levels[key],tape.solarBank[key]=1,"wall"
+        tape.bank[key]={sound={TimeLength=.2,Clone=function()
+            return {Play=function()playCount=playCount+1 end} end}}
+    end
+    local play=assert(load(extract("CourtAudio","function Audio.play(","-- Each cannon").."return Audio.play","audio","t",tape))()
+    local scene={root={}}
+    local function bounce(n,at) return play(scene,"sunBank"..n,at,.5,1,"solarPing") end
+    local first=bounce(1,0)
+    assert(not bounce(1,.001))
+    local second=bounce(2,.01)
+    local last=bounce(3,.01)
+    assert(playCount==3 and first.faded and second.faded and not last.faded)
+    assert(playCount==3 and first.faded and second.faded and not last.faded)
+    tape.solarBank.sunHit3,tape.levels.sunHit3,tape.bank.sunHit3="clash",1,tape.bank.sunBank3
+    local impact=play(scene,"sunHit3",.028,.81,1,"solarImpact")
+    assert(impact and last.faded and not scene.solarPingSound and scene.solarDirectUntil>.1)
+    print("PASS prior rail tail ducked for heavy impact")
+
+end

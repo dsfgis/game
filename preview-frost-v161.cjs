@@ -1,0 +1,188 @@
+// Reproject the actual Studio rig and its FX at 30 fps. The snowy set is just for the close-up.
+const fs=require('node:fs'),cp=require('node:child_process'),events=require('node:events')
+const capture=require('./review-frost-v161.cjs')
+const grid=require('./render-v75.cjs')(1,1,544)
+const ff=process.env.FFMPEG||require('node:path').resolve('.v76-tools/node_modules/@ffmpeg-installer/win32-x64/ffmpeg.exe')
+const {sin,cos,PI,exp,round}=Math
+function snow(buf,depth,w,foot,scale){
+    depth.fill(-1e4)
+    if(snow.bg) { snow.bg.copy(buf);return }
+    const start=w*.217
+    for(let x=0;x<w;x++){
+        const u=x/w,h=.47+.078*cos(8*u+.57)-.036*cos(17*u+.8)
+        const line=.56+.03*sin(5*u)+.016*cos(u*15)
+        for(let y=0;y<w;y++){
+            const v=(y-start)/(w*.5625)
+            const sky=Math.min(1,Math.max(0,v*1.9))
+            const fog=(Math.tanh((v-h)*16)+1)*.5
+            const edge=(Math.tanh((v-line)*52)+1)*.5
+            const shadow=exp(-((x-foot[0])**2/1.89+(y-foot[1])**2/.061)/scale**2)
+            const lum=32*exp(-((u-.773)**2*14+(v-.26)**2*12))
+            const fade=1-.205*shadow-.024*(cos(u*5)+1)
+            const i=(y*w+x)*3
+            const r=47+sky*86-22*fog+lum,g=114+sky*80-20*fog+lum,b=151+sky*63-18*fog+lum
+            buf[i]=Math.min(255,(r+(192+25*v-r)*edge)*fade)
+            buf[i+1]=Math.min(255,(g+(227+14*v-g)*edge)*fade)
+            buf[i+2]=Math.min(255,(b+(239+6*v-b)*edge)*fade)
+        }
+    }
+    snow.bg=Buffer.from(buf)
+}
+function sphere(a,name,transform){
+    const points=[],faces=[],N=/^(Glacier|FrozenMist)/.test(name)?28:14,M=name==="GlacierGlass"?19:10
+    const k=(round(a[15]*255)<<16)|(round(a[16]*255)<<8)|round(a[17]*255)
+    for(let i=0;i<=M;i++){
+        const t=PI*i/M
+        for(let j=0;j<N;j++){
+            const m=PI*2*j/N,x=sin(t)*cos(m),y=-cos(t),z=sin(t)*sin(m)
+            points.push([x,y,z,k,x,y,z])
+            if(i>0){
+                const p=(i-1)*N+j+1,q=(i-1)*N+(j+1)%N+1
+                faces.push([p,p+N,q+N],[p,q+N,q])
+            }
+        }
+    }
+    const part=transform({points,faces},a)
+    part.alpha=a[18]
+    return part
+}
+const norm=v=>v.map(c=>c/Math.hypot(...v))
+const sub=(a,b)=>a.map((c,i)=>c-b[i])
+const dot=(a,b)=>a.reduce((s,c,i)=>s+c*b[i],0)
+const cross=([x,y,z],[a,b,c])=>[y*c-z*b,z*a-x*c,x*b-y*a]
+function ribbon(a,eye) {
+    const v=[],f=[],m=16
+    const evalAt=t=>[0,1,2].map(k=>(1-t)**3*a[k]+3*t*(1-t)**2*a[k+3]+3*(1-t)*t*t*a[k+6]+t*t*t*a[k+9])
+    const colors=a[13]===2?[[51,171,255],[173,248,255],[227,255,255]]:a[13]===3?
+        [[31,92,193],[46,156,235],[83,215,255]]:[[27,102,190],[55,174,255],[141,244,255]]
+    for(let i=0;i<=m;i++) {
+        const t=i/m,p=evalAt(t),axis=cross(sub(evalAt(t+.01),evalAt(t-.01)),eye)
+        const n=Math.hypot(...axis)>.000001?norm(axis):[0,1,0],w=(.16+.84*t)*a[12]*.5*Math.min(1,10*t,10-10*t)
+        const c=colors[1].map((x,k)=>round(x+Math.abs(2*t-1)*(colors[t<.5?0:2][k]-x)))
+        for(const sign of [-1,1])v.push([...p.map((s,k)=>s+sign*w*n[k]),c[0]*65536+c[1]*256+c[2],.113,.73,.674])
+        if(i) {
+            let x=2*i
+            for(let list of [[x-2,x-1,x],[x-1,x,x+1]])f.push(list,list.slice().reverse())
+        }
+    }
+    return {v,f,alpha:Math.min(.99,a[14]/20+.044)}
+}
+function facet(o,transform) {
+    const a=o.a,w=o.shape==='Wedge'
+    const k=(round(a[15]*255)<<16)|(round(a[16]*255)<<8)|round(a[17]*255)
+    const points=[],faces=[]
+    const corners=[[-1,-1,-1],[1,-1,-1],[1,-1,1],[-1,-1,1],[-1,1,-1],[1,1,-1],[1,1,1],[-1,1,1]]
+    for (const face of (w?[[0,1,2,3],[3,2,6,7],[0,7,6,1],[0,3,7],[1,6,2]]:
+      [[0,1,2,3],[4,7,6,5],[3,2,6,7],[1,0,4,5],[2,1,5,6],[0,3,7,4]])){
+        const [a,b,c]=face.map(i=>corners[i])
+        const n=norm(cross(sub(b,a),sub(c,a)))
+        const base=points.length+1
+        for(const j of face)points.push([...corners[j],k,...n])
+        for(let j=1;j<face.length-1;j++)faces.push([base,base+j,base+j+1])
+    }
+    const obj=transform({points,faces},o.a)
+    obj.alpha=o.a[18]
+    return obj
+}
+function frozen(view,points) {
+    const e=norm(view.eye),right=norm(cross([0,1,0],e)),up=cross(e,right)
+    return (buf,depth,w,foot,scale)=>{
+        depth.fill(-1e4)
+        if(frozen.bg)frozen.bg.copy(buf)
+        else {
+            for(let y=0;y<w;y++)for(let x=0;x<w;x++){
+                const i=(y*w+x)*3,u=x/w,v=y/w
+                const lum=50*v+18*cos((u-.34)*3.8)+4*cos(u*18+v*26)
+                const crease=2*cos(u*52-v*22+3*sin(17*u+v*3))
+                buf[i]=68+lum+crease
+                buf[i+1]=144+.94*lum+.7*crease
+                buf[i+2]=189+.82*lum+.6*crease
+            }
+            frozen.bg=Buffer.from(buf)
+        }
+        for(const p of points){
+            const rel=sub(p,view.center)
+            const a=round(w*.5+scale*dot(rel,right)),b=round(w*.5-scale*dot(rel,up))
+            for(let j=-75;j<=75;j++)for(let k=-128;k<=128;k++){
+                let i=((b+j)*w+a+k)*3
+                const shade=exp(-(k*k/1.6+j*j/.34)/(scale*scale))
+                buf[i]*=1-.48*shade
+                buf[i+1]*=1-.34*shade
+                buf[i+2]*=1-.22*shade
+            }
+        }
+    }
+}
+// A stationary neutral target represents the opponent in this offline camera view.
+function practiceTarget(parts,transform,n){
+    function ellipsoid(x,y,z,w,h,d,color) {
+        const a=[w,h,d,x,y,z,1,0,0,0,1,0,0,0,1,(color>>16)/255,((color>>8)&255)/255,(color&255)/255,0]
+        const p=sphere(a,'GlacierDummy',transform)
+        delete p.alpha
+        parts.push(p)
+    }
+    const x=16.4,y=1.78
+    ellipsoid(x,.16,0,1.46,.32,1.19,0x17395c)
+    ellipsoid(x,.57,0,.27,1.15,.29,0x345578)
+    ellipsoid(x,y,0,2.29,2.29,.589,0x122d4e)
+    const flash=[378,390,414,434,464,480,498].some(t=>n>=t&&n<=t+2)
+    const cold=[396,408,432,452,482,498].some(t=>n>=t&&n<=t+4)
+    ellipsoid(x,y,.132,2.09,2.09,.451,flash?0xfbfcf5:0x416182)
+    ellipsoid(x,y,.198,1.71,1.71,.414,cold?0x84faff:0xe8f5ff)
+    ellipsoid(x,y,.267,1.246,1.246,.356,cold?0x1180ca:0x9f3f4e)
+    ellipsoid(x,y,.322,.799,.799,.305,0xffffff)
+    ellipsoid(x,y,.369,.41,.41,.254,cold?0x43d9ff:0xd2474a)
+}
+async function movie(){
+    const {groups,poses,shots,arcs,roots,transform}=await capture()
+    const frames=Object.keys(poses).map(Number).filter(n=>n%2===0)
+    if(frames.length!==132 || frames.at(-1)!==510) throw Error("Incomplete Studio capture: "+frames.length)
+    const args=['-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s','1088x612','-r','30','-i','pipe:0',
+        '-i','Audio-V159/budFrost.wav','-i','Audio-V159/popFrost.wav','-i','Audio-V41/freeze.wav']
+    const mix=[],inputs=[]
+    const cues=[[26,74,370,410,458,506],[56,104,378,390,414,434,464,480,498],[74,370,376,396,408,432,450,452,482,498]]
+    for(const [t,ticks] of cues.entries()) {
+        const ids=ticks.map((n,i)=>'[s'+t+'x'+i+']')
+        mix.push('['+(t+1)+':a]asplit='+ticks.length+ids.join(''))
+        for (const [k,n] of ticks.entries()){
+            const ms=round(frames.indexOf(n)/30*1000),id='[a'+t+'x'+k+']'
+            const pitch=t!==2?(n===178||n===370?.92:1):n===450?1.54:n===376?.76:n===370?1.28:1.05
+            const gain=t!==2?(t===0?.76:.917):n===450?.41:n===376?.74:.283
+            mix.push(ids[k]+'aresample=44100,asetrate='+round(44100*pitch)+',aresample=44100,volume='+gain+',adelay='+ms+',apad=whole_len=194040'+id)
+            inputs.push(id)
+        }
+    }
+    mix.push(inputs.join('')+'amix=inputs='+inputs.length+':duration=shortest:dropout_transition=0,volume='+inputs.length+',alimiter=limit=0.90,afade=t=out:st=4.315:d=0.08[a]')
+    args.push('-filter_complex',mix.join(';'),'-map','0:v','-map','[a]','-c:v','libx264','-pix_fmt','yuv420p','-preset','fast','-crf','15','-c:a','aac','-b:a','160k','-movflags','+faststart','-shortest','Frost-V161.mp4')
+    const enc=cp.spawn(ff,args,{stdio:['pipe','ignore','inherit']})
+    const end=events.once(enc,'close')
+    for(const n of frames){
+        const pose=poses[n],base=roots[n],parts=[]
+        for(const prefix of ['','Twin','Third']){
+            for(const mesh of groups){
+                const cf=pose[prefix+mesh.name]
+                if(cf) parts.push(transform(mesh,cf))
+            }
+        }
+        const close=n<=108
+        const widen=Math.max(0,Math.min(1,(n-397)/69)), drift=widen*widen*(3-2*widen)
+        const view=close?{eye:[.749,.278,1],span:9.52,center:[1.96,1.966,0],backdrop:snow}:
+            {eye:[.092,.697,1],span:25.31+4.2*drift,center:[7.33-1.14*drift,1.582,2.14-.94*drift]}
+        if(!close){
+            view.backdrop=frozen(view,[...Object.values(base),[16.4,0,0]])
+            practiceTarget(parts,transform,n)
+        }
+        const visible=shots[n].filter(o=>o.a[3]<(close?10.6:23)&&o.shape)
+        visible.sort((a,b)=>a.name==='GlacierGlass'?1:b.name==='GlacierGlass'?-1:a.a[18]-b.a[18])
+        for(const o of visible)parts.push(o.shape==='Ball'?sphere(o.a,o.name,transform):facet(o,transform))
+        for(const {a} of (arcs[n]||[])) if(Math.min(a[0],a[9])<(close?11:23)) parts.push(ribbon(a,view.eye))
+        grid.preview({parts},0,'cast',view)
+        const bytes=Buffer.from(grid.pixels.subarray(238*1088*3,850*1088*3))
+        if(!enc.stdin.write(bytes))await events.once(enc.stdin,'drain')
+    }
+    enc.stdin.end()
+    const [status]=await end
+    if(status)throw Error('ffmpeg exited '+status)
+    console.log('Wrote Frost-V161.mp4 from '+frames.length+' sampled frames')
+}
+movie().catch(e=>{console.error(e);process.exitCode=1})

@@ -1,0 +1,67 @@
+// Review the actual mesh groups, sizes and local joint transforms from the Studio exercise.
+const fs=require('node:fs')
+const {LuaFactory}=require('./.v74-tools/node_modules/wasmoon')
+const grid=require('./render-frost-v162.cjs')(3,3,400)
+const source=file=>fs.readFileSync(file,'utf8')
+const poses={}
+const shots={}, arcs={}, roots={}
+for(const row of source(process.env.FROST_CAPTURE||'studio-frost-polish.v164.log').split(/\r?\n/)){
+    const hit=row.match(/^FROST(?:POSE|SHOT|ARC|ROOT)\s+(\d+)\s+(\w+)\s+(.+)$/)
+    if(!hit) continue
+    const a=hit[3].trim().split(/[,\s]+/).map(Number)
+    if(row.startsWith('FROSTROOT')){
+        if(a.length!==3||!a.every(Number.isFinite))throw Error(row)
+        ;(roots[hit[1]]??={})[hit[2]]=a
+        continue
+    }
+    if(row.startsWith('FROSTARC')){
+        if(a.length!==15||!a.every(Number.isFinite))throw Error(row)
+        ;(arcs[hit[1]]??=[]).push({name:hit[2],a})
+        continue
+    }
+    if(row.startsWith('FROSTSHOT')){
+        if(a.length!==19||!a.every(Number.isFinite))throw Error(row)
+        const [shape,name]=hit[2].split('_')
+        ;(shots[hit[1]]??=[]).push({name,shape,a})
+        continue
+    }
+    if(a.length!==16||!a.every(Number.isFinite)) throw Error(row)
+    ;(poses[hit[1]]??={})[hit[2]]=a
+}
+const axes=[0,1,2]
+function transform(mesh,a){
+    const low=axes.map(i=>Math.min(...mesh.points.map(v=>v[i])))
+    const high=axes.map(i=>Math.max(...mesh.points.map(v=>v[i])))
+    const sc=axes.map(i=>a[i]/(high[i]-low[i]))
+    const rot=(v,i)=>v[0]*a[6+i*3]+v[1]*a[7+i*3]+v[2]*a[8+i*3]
+    const v=mesh.points.map(v=>{
+        const q=axes.map(i=>(v[i]-(high[i]+low[i])/2)*sc[i])
+        const n=axes.map(i=>v[4+i]/sc[i])
+        const len=Math.hypot(...n)
+        return [...axes.map(i=>rot(q,i)+a[3+i]),v[3],...axes.map(i=>rot(n,i)/len)]
+    })
+    return {v,f:mesh.faces.map(row=>row.map(n=>n-1))}
+}
+async function capture(){
+    const lua=await new LuaFactory().createEngine()
+    const data=await lua.doString('function dofile()\n'+source('src/PlantShape.luau')+
+       '\nend\nlocal function skin()\n'+source('src/GardenSkin.luau')+'\nend\nlocal s=skin() return {groups=s.build("Frost",true),surfaces=s.frostFX()}')
+    lua.global.close()
+    return {groups:data.groups,optics:Object.fromEntries(data.surfaces.map(m=>[m.name,m])),poses,shots,arcs,roots,transform}
+}
+module.exports=capture
+if(require.main===module)(async()=>{
+    const {groups}=await capture()
+    for(const [col,frame] of [48,18,26].entries()){
+        const p=poses[frame]
+        const parts=groups.filter(g=>p[g.name]).map(g=>({...transform(g,p[g.name]),alpha:p[g.name][15]}))
+        if(!p.FrostCalyx||!p.FrostLeaves||!p.MintStem||!(p.IcePod||p.IceCheeks||p.IceBreath||p.IceFull)||!(p.IceBell||p.IcePurse||p.IceTight||p.IceClosed||p.IceSeal||p.IceSoft||p.IceRound||p.IceBurst)||!p.IcePrism3||!(p.GlacierEyes||p.IceLids))throw Error('missing Studio pose')
+        const view={center:[-.149,2.213,0],span:5.914}
+        grid.preview({parts},col,'cast',{...view,eye:[.354,.315,1]})
+        grid.preview({parts},col+3,'court',view)
+        const still=poses[48]
+        const ring=groups.filter(g=>still[g.name]).map(g=>({...transform(g,still[g.name]),alpha:still[g.name][15]}))
+        grid.preview({parts:ring},col+6,'back',{...view,eye:[[-1,.047,-.368],[-.944,.597,.57],[0,1,.084]][col]})
+    }
+    grid.png('Frost-V164.png')
+})().catch(e=>{console.error(e);process.exitCode=1})

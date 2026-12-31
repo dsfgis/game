@@ -1,0 +1,7 @@
+Pea/Double seed=42012 frames=961 events=120 result=2 hp=0.0/84.0 digest=1371098465
+Double/Pea seed=42021 frames=1212 events=149 result=1 hp=32.0/0.0 digest=804754343
+Double/Double seed=42022 frames=1113 events=133 result=2 hp=0.0/19.0 digest=1831643251
+Double/Nut seed=42023 frames=2311 events=169 result=1 hp=10.0/0.0 digest=1679295679
+Double/Melon seed=42024 frames=839 events=89 result=2 hp=0.0/115.5 digest=490517261
+Nut/Double seed=42032 frames=2460 events=161 result=2 hp=0.0/20.0 digest=1413164423
+Melon/Double seed=42042 frames=864 events=102 result=1 hp=111.0/0.0 digest=912657665

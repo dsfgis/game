@@ -1,0 +1,179 @@
+-- Local, unsaved Studio exercise of both player and spectator presentation.
+local test=game:GetService("StudioTestService")
+local store=game.ReplicatedStorage
+local result=Instance.new("RemoteEvent",store)
+result.Name="FrostResult"
+local scripts=game.StarterPlayer.StarterPlayerScripts
+for _,o in ipairs(game:GetDescendants()) do
+    if o:IsA("LuaSourceContainer") and (o:IsDescendantOf(store) or o:IsDescendantOf(scripts) or o:IsDescendantOf(game.ServerScriptService)) then
+        local f,why=loadstring(o.Source)
+        assert(f,o.Name.." "..tostring(why))
+    end
+end
+print("FROST compiled")
+game.ServerScriptService.Duel.Source=[=[
+local test=game:GetService("StudioTestService")
+game.ReplicatedStorage.FrostResult.OnServerEvent:Once(function(_,msg) print("FROST SERVER",msg) test:EndTest(msg) end)
+task.delay(86,function() test:EndTest("TIMEOUT") end)
+]=]
+for _,m in ipairs({store.CourtView,store.PlantEffects}) do
+    m.Source=m.Source:gsub("os%.clock%(%)","(script:GetAttribute('TestNow') or os.clock())")
+end
+store.CourtView.Source=store.CourtView.Source:gsub("return View%s*$",[=[
+function View.capture(t,watch)
+    local scene=watch and spectators[99] or active
+    draw(scene,t)
+    return scene
+end
+return View
+]=])
+scripts.DuelClient.Source=[=[
+local function run()
+    local storage=game.ReplicatedStorage
+    local C=require(storage.Combat)
+    local book=require(storage.PlantBook)
+    local view=require(storage.CourtView)
+    require(storage.PlantModels).prepareCourt()
+    local cast=require(storage.GardenCast)
+    local gui=require(storage.GardenUI)
+    require(storage.CourtAudio).play=function() end
+    local display=require(storage.DisplaySettings)
+    game:GetService("RunService"):UnbindFromRenderStep("GardenCourt")
+    assert(C.isPlayable("Frost") and table.find(book.order,"Frost"))
+    local panel=Instance.new("Frame")
+    local port,card=gui.portrait(panel,"Frost",true,1)
+    local deadline=os.clock()+40
+    repeat task.wait(.12) until cast.ready("Frost") or os.clock()>deadline
+    local loaded,sculpt=cast.ready("Frost")
+    assert(loaded,"bake timeout")
+    print("FROST sculpt",sculpt,card:GetAttribute("Sculpted"))
+    assert(sculpt,"Frost should load high detail geometry on the test machine")
+    for _,name in ipairs({"IcePod","IceBell","GlacierEyes","IceLids","IceBreath","IceCheeks","IceClosed","IceTight","IcePurse","IcePrism1","IcePrism5","MintStem","FrostLeaves"}) do
+        assert(card:FindFirstChild(name) and card[name]:IsA("MeshPart"),name.." not baked")
+    end
+    for mode=1,3 do
+        local watch=mode==3
+        display.sparse=mode==2
+        display.reduce=mode==2
+        local s=C.startDuel({"Frost",mode==2 and "Frost" or "Pea"},{0,math.pi})
+        s.field={id=99,x=0,y=0,z=0,scale=C.studsPerUnit}
+        s.phase,s.generation,s.seat=watch and "observe" or "fight",mode,not watch and mode or nil
+        s.looks={{tier=5,skin=1,effects=true},{tier=1,skin=1,effects=true}}
+        local a,b=table.unpack(s.balls)
+        a.x,a.y,b.x,b.y=51,80,174,80
+        a.vx,a.vy,b.vx,b.vy=0,0,0,0
+        a.nextShot,b.nextShot=.41,math.huge
+        local flags={}
+        local peak=0
+        local start
+        math.randomseed(995)
+        for frame=1,705 do
+            if s.time>=3.01 and s.time<3.61 then a.vx,a.vy=44,0
+            elseif s.time>=3.61 and s.time<4.41 then a.vx,a.vy=0,41
+            else a.vx,a.vy=0,0 end
+            if s.time>=4.66 and not a.swapped then C.swap(s,1) end
+            if C.canFrost(a) and s.time>=6.24 then assert(C.special(s,1,0)) end
+            if mode==2 and a.frostUsed and not b.frostUsed then b.frostReady=true assert(C.special(s,2,0)) end
+            if a.frostUsed and s.time>=9.52 then C.swap(s,1) end
+            a.aim=math.atan2(b.y-a.y,b.x-a.x)
+            C.step(s,1/60)
+            if frame%2==0 or frame==1 then
+                local clock=120+mode*15+s.time
+                storage.CourtView:SetAttribute("TestNow",clock)
+                storage.PlantEffects:SetAttribute("TestNow",clock)
+                if watch then view.observe(s) else view.display(s) end
+                local scene=view.capture(clock,watch)
+                local unit=scene.actors[1]
+                local pool=scene.seeds
+                assert(unit.frostPort and unit.frostPort.X==unit.frostPort.X)
+                peak=math.max(peak,pool.n)
+                for k=1,pool.n do
+                    local p=pool[k]
+                    flags[p.Name]=true
+                    assert(p.Size.X>0 and p.Position.Y==p.Position.Y)
+                end
+                for j=1,pool.flowN or 0 do
+                    local strip=pool.streams[j][1]
+                    assert(strip.Enabled)
+                    flags[strip.Name]=true
+                end
+                if mode==3 then assert(not flags.SwapArrow) end
+                if a.mirror then
+                    local m=unit.reflection
+                    assert(m and m.bar.Enabled==unit.bar.Enabled and m.fill.Size==unit.fill.Size)
+                    assert(m.model.IcePod.LocalTransparencyModifier==0)
+                    if s.seat~=1 then assert(m.arrow.Transparency==unit.arrow.Transparency) end
+                    assert(unit.reflection and unit.reflection.model.Parent and unit.mirrorPoint)
+                    flags.mirror=true
+                    if a.mirror.free then flags.free=true end
+                end
+                if b.mirror then assert(scene.actors[2].reflection) end
+                if a.swapped and a.swapped>9 then flags.swapped=true end
+                local record=mode==1 and (frame<=296 or frame>=364 and frame<=436)
+                start=start or CFrame.new(unit.now)
+                local origin=frame<=166 and unit.model.PrimaryPart.CFrame or start
+                if record then
+                    print("FROSTROOT",frame,"Seat",origin:PointToObjectSpace(unit.now))
+                    if unit.reflection then
+                        print("FROSTROOT",frame,"Decoy",origin:PointToObjectSpace(unit.reflection.now))
+                        for _,part in ipairs(unit.reflection.model:GetChildren()) do
+                            if part:IsA("BasePart") and part.Transparency<1 then
+                                print("FROSTPOSE",frame,"Twin"..part.Name,part.Size,origin:ToObjectSpace(part.CFrame))
+                            end
+                        end
+                    end
+                    for j=1,pool.flowN or 0 do
+                        local r=pool.streams[j]
+                        local b=r[1]
+                        local a=origin:ToObjectSpace(r[2].WorldCFrame)
+                        local d=origin:ToObjectSpace(r[3].WorldCFrame)
+                        print("FROSTARC",frame,b.Name,a.Position,a.Position+a.RightVector*b.CurveSize0,d.Position-d.RightVector*b.CurveSize1,d.Position,b.Width1,r.style,r.fade)
+                    end
+                    for k=1,pool.n do
+                        local part=pool[k]
+                        if part.Name~="SwapArrow" and part.Transparency<.97 then
+                            print("FROSTSHOT",frame,part.Shape.Name.."_"..part.Name,part.Size,origin:ToObjectSpace(part.CFrame),part.Color,part.Transparency)
+                        end
+                    end
+                end
+                if record then
+                    local rig=unit.model
+                    local function count(...)
+                        local n=0
+                        for _,name in ipairs({...}) do if rig[name].Transparency==0 then n=n+1 end end
+                        return n
+                    end
+                    assert(count("IcePod","IceBreath","IceCheeks")==1 and count("IceBell","IcePurse","IceTight","IceClosed")==1,"face")
+                    if rig.IceClosed.Transparency==0 then flags.closed=true end
+                    assert((rig.GlacierEyes.Transparency==0)~=(rig.IceLids.Transparency==0),"blink")
+                    if frame==18 then assert(rig.IceCheeks.Transparency==0 and rig.IceLids.Transparency==0) end
+                    if frame==26 then assert(rig.IcePod.Transparency==0 and rig.GlacierEyes.Transparency==0) end
+                    for _,part in ipairs(unit.model:GetChildren()) do
+                        if part:IsA("BasePart") and part.Transparency<1 then
+                            print("FROSTPOSE",frame,part.Name,part.Size,origin:ToObjectSpace(part.CFrame))
+                        end
+                    end
+                end
+            end
+            if frame%100==0 then task.wait() end
+        end
+        for _,name in ipairs({"GlacierGlass","QuartzBlade","FrostOrbit","Helix","GlacierBed","RefractionArc","mirror","free","swapped"}) do
+            assert(flags[name],"missing "..name.." in mode "..mode)
+        end
+        if mode==1 then
+            assert(flags.closed and flags.SwapArrow and flags.RefractionChip)
+            assert(flags.RimeThread and flags.FrozenMist and flags.GlassRim and flags.FrostFork,"fine paths")
+        end
+        if watch then assert(not flags.RefractionChip and not flags.SwapArrow) end
+        print("FROST mode",mode,"pass",peak,b.hp)
+        if not watch then view.display({phase="garden"}) end
+    end
+    return "PASS model, cold, ice, mirrored volley, swap twice, ultimate, dual, sparse, spectator"
+end
+local ok,msg=xpcall(run,debug.traceback)
+if not ok then msg="CLIENT ERROR "..tostring(msg) end
+game.ReplicatedStorage.FrostResult:FireServer(msg)
+]=]
+local answer=test:ExecutePlayModeAsync({})
+print("FROST TEST",answer)
+if not answer then task.wait(66) end

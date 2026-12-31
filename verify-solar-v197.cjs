@@ -1,0 +1,113 @@
+const fs=require('node:fs'),assert=require('node:assert/strict')
+function read(version) {
+ const data=fs.readFileSync('work/FirePea'+version+'/final/solar.log','utf8')
+ const kernel={},trail={},air=[],body={},visual={},counts={},shake={},roof={},tint={},roots=[],events=[]
+ const ok=/^SOLAR SERVER PASS/m.test(data)
+ for(const row of data.split(/\r?\n/)) {
+   if(!row.startsWith('SUN'))continue
+   let [key,t,...a]=row.replace(/,/g,'').split(/\s+/)
+   if(!/^SUN(CUE|WIND|ROOT|BEAM|POSE|SHOT|SHAKE|TINT)$/.test(key)) continue
+   counts[key]=(counts[key]||0)+1
+   t=Number(t)
+   if(key==='SUNSHOT'&&a[0]==='Ball_SolarCore')kernel[t-1000]=a.slice(1,7).map(Number)
+   if(key==='SUNWIND')air.push([t,...a.map(Number)])
+   if(key==='SUNBEAM'&&a[0]==='SunRibbon'){
+     const v=a.slice(1).map(Number)
+     trail[t-1000]=Math.hypot(...v.slice(0,3).map((x,i)=>v[i+9]-x))
+   }
+   if(key==='SUNPOSE'&&t>=2000&&a[0]==='Pod')body[t-2000]=a.slice(4,7).map(Number)
+   if(key==='SUNROOT')roots.push([t,...a.map(Number)])
+   if(key==='SUNCUE')events.push([t,a[0],a[3]])
+   if(key==='SUNBEAM'||key==='SUNSHOT'){
+     const [id,...nums]=a
+     assert(nums.map(Number).every(Number.isFinite),id)
+     if(key==='SUNBEAM'){
+        assert(nums.length===21&&Number(nums[12])>0&&Number(nums[13])>0,id)
+        roof[t]=(roof[t]||0)+1
+     }
+     const k=id.replace(/^(Block_|Ball_)/,'')
+     if(!visual[k])visual[k]=[]
+     visual[k].push(t)
+   }
+   if(key==='SUNSHAKE')shake[t-1000]=Math.hypot(...a.map(Number))
+   if(key==='SUNTINT')tint[t-1000]=a.map(Number)
+ }
+ return {kernel,roots,events,counts,roof,tint,visual,shake,ok,data,trail,air,body}
+}
+const old=read(196),cur=read(197)
+const {counts,visual,shake,tint,roof}=cur
+assert(cur.ok&&old.ok,'Studio scenario did not finish')
+assert.equal(cur.roots.length,328)
+const sequence=v=>v.roots.map(r=>r.at(-1)).filter((hp,i,a)=>!i||hp!==a[i-1])
+assert.deepEqual(sequence(cur),sequence(old))
+assert.deepEqual(sequence(cur),[840,828,802.8,760.8,748.8,736.8,724.8,664.8])
+assert(cur.roots.every((v,i)=>v[0]===old.roots[i][0]&&v.every(Number.isFinite)))
+const events=cur.events.filter(a=>a[2]!=='solarBrake')
+assert.deepEqual(cur.events.filter(a=>a[2]==='solarBrake'),[[396,"sunBank1","solarBrake"]])
+assert.deepEqual(events.map(a=>a.slice(1)),old.events.map(a=>a.slice(1)))
+assert(events.every((e,i)=>Math.abs(e[0]-old.events[i][0])<=2))
+assert.equal(cur.events.length,36)
+console.log('PASS 328 finite transforms, 7 HP changes, 35 short cues with maximum one sample shift + one wall brake on tick 396')
+const largest=Math.max(...Object.values(roof))
+assert(largest<=46)
+console.log('PASS finite, positive Beam dimensions. Maximum',largest,JSON.stringify(counts))
+assert.equal(counts.SUNSHAKE,328)
+for(const [key,x,y] of [['CrownWash',0,250],['CoilSpark',180,310],['StarTine',580,610],['ShearBow',598,614],['WakeShard',554,580],['MeteorPin',620,624],['BoreFlash',626,630],['ExitShard',632,640],['WickFold',532,582],['PlumeFlow',532,582],['FreedAsh',532,582],['RailMelt',616,620],['WallVent',618,620],['CometEdge',616,624],['SearingGust',632,637],['BreachHeat',632,636],['FreedAsh',0,250],['ScuffedGrass',530,545],['SolarMantle',535,620],['BankTrace',616,620],['LastRail',616,620],['WallPress',614,616],['WhiteEmber',618,624],['LavaCleft',618,624],['MoltenWake',619,624],['FusionBlaze',626,628],['PressureArc',626,630],['HotPool',630,634],['RingCollapse',626,630],['BlastFront',630,637],['PressureRoll',630,637],['BlastTongue',632,642],['ScorchedEarth',638,654]]){
+ const frames=(visual[key]||[]).filter(t=>t>=x+1000&&t<=y+1000)
+ assert(frames.length,key)
+ console.log('PASS',key,'frames sampled',new Set(frames).size,'from tick',frames[0]-1000)
+}
+assert(tint[626]&&tint[626][0]>tint[626][1]&&tint[626][3]>.4&&!tint[632])
+assert(Math.max(...Object.values(shake))<=.26001)
+for(const tick of [530,550,584,614,616,618,620,622,624,626,628,630,632,640,642]){
+ console.log('Camera',tick,(tick/60).toFixed(3),shake[tick].toFixed(6))
+}
+assert(shake[614]>shake[584]&&shake[584]>shake[550]&&shake[618]>.09&&shake[622]<.001&&shake[624]<.001)
+assert(shake[626]>shake[628]&&shake[630]<.025&&shake[632]>shake[626]&&shake[642]<.001)
+console.log('PASS 3 increasing reflection pulses, gap, contact flash, pressure and recovery')
+const last=cur.air.filter(a=>a[0]>=530)
+assert.equal(new Set(cur.air.map(a=>a[1])).size,4)
+assert.equal(new Set(last.map(a=>a[1])).size,1)
+assert.deepEqual(last.map(a=>a[0]),Array.from({length:48},(_,i)=>530+2*i))
+assert(last.every(([t,id,g,p])=>Number.isFinite(g)&&g>=0&&g<=.5&&p>.6&&p<2.1))
+assert(last.at(-1)[0]===624 && !cur.air.some(a=>a[0]===626))
+let previous=0
+for(const [a,b] of [[530,550],[550,584],[584,614],[614,626]]){
+  const pitch=Math.max(...last.filter(q=>q[0]>=a&&q[0]<b).map(q=>q[3]))
+  assert(pitch>previous)
+  console.log('Flight',a,b,'peak pitch',pitch.toFixed(3))
+  previous=pitch
+}
+console.log('PASS 4 launches and continuous last-shot flight for 48 updates, 1 sound through 3 banks, stopped at contact')
+// Compare steps from each version's actual bank, in camera-independent world coordinates.
+function steps(v,t){
+ const x=[]
+ for(let h=t+2;h<=624;h+=2){
+  const a=v.kernel[h],b=v.kernel[h-2]
+  x.push(Math.hypot(...a.slice(3).map((n,i)=>n-b[i+3])))
+ }
+ return x
+}
+const oldMotion=steps(old,616),motion=steps(cur,614)
+console.log('Core travel per 30 Hz frame V196 / V197',oldMotion.map(x=>x.toFixed(3)),motion.map(x=>x.toFixed(3)))
+assert(motion[0]<.65&&motion[1]>motion[0]*3&&motion[2]>motion[1]&&motion[4]<motion[2])
+assert(cur.kernel[616][0]<cur.kernel[616][2]*.46 && cur.kernel[620][0]>cur.kernel[620][2]*2)
+assert(visual.WallPress.includes(1614)&&visual.SolarCore.includes(1614))
+assert.equal(cur.trail[614],undefined)
+assert.equal(cur.trail[616],undefined)
+for(const tick of [614,616,618,620,622,624]){
+ console.log('Last bank trail',tick,'V196',tick<616?'inbound':(old.trail[tick]??0).toFixed(3),'V197',(cur.trail[tick]??0).toFixed(3))
+}
+assert(cur.trail[618]>1.5&&cur.trail[620]>cur.trail[618]*1.8&&cur.trail[622]>cur.trail[620])
+assert(cur.trail[624]>old.trail[624]*1.1&&cur.trail[624]>cur.trail[622])
+const exit=last.filter(v=>v[0]>=614)
+assert(exit[0][2]*4<exit[2][2] && exit.every((a,i)=>i===0||a[3]>exit[i-1][3]))
+console.log("PASS two compressed samples, launch, delayed peak, recovery and ascending final pitch")
+const localHead=(v,t)=>v.body[t].map((q,i)=>q-v.roots[t/2][i+1])
+const diff=t=>Math.hypot(...localHead(cur,t).map((q,i)=>q-localHead(old,t)[i]))
+for(const t of [626,628,630,632,634,638,644,650])console.log('Local head delta vs V196',t,diff(t).toFixed(4))
+assert(diff(632)>.025 && diff(650)<.005)
+console.log('PASS relative head movement returns to rest after the strike')
+const views=cur.data.split(/\r?\n/).filter(l=>l.startsWith('SOLAR view '))
+assert.equal(views.length,3)
+console.log(views.join('\n'))
